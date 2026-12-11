@@ -275,3 +275,10 @@ scripts/build-site.sh
 ```
 
 Then serve `_site/` and open `/<slug>/app/` in a browser.
+
+## Agent team
+
+`.claude/agents/` holds four Claude Code agents for this repo: `builder`
+(features and fixes on a branch), `security-reviewer` and `qa-tester` (check a
+change before merge; they read and run, never edit) and `docs-ops` (keeps
+`docs/` true). None of them merges: a person reads and merges every change.
