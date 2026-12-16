@@ -28,6 +28,7 @@ var STOCKTAKE = {
 
   premium: {
     'Fig':                     { L: 80, M: 60, S: 50 },
+    'Apricot Chunky':          { L: 80, S: 50 },
     'Fig Chunky':              { L: 80 },
     'Orange Marmalade Whiskey':{ L: 80, M: 60, S: 50 },
     'Strawberry Gin':          { L: 80, S: 50 }
@@ -41,6 +42,8 @@ var STOCKTAKE = {
   jams: [
     ['3 Fruit Marmalade',               12, 1, 7],
     ['Apricot',                          2, null, 1],
+    // Added 16 Dec 2026 (StallFlow ids P109, P110); not in the 22 Oct count, so not counted.
+    ['Apricot Chunky',                null, null, null],
     ['Fig',                              3, 2, 1],
     ['Fig Chunky',                       0, null, null],
     ['Gooseberry',                       2, null, 2],

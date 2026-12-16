@@ -209,7 +209,30 @@
       '<div class="field" style="margin-top:10px"><label for="ec">Type</label>' +
         '<select id="ec"><option>Stall</option><option>Travel</option><option>Setup</option>' +
         '<option>Packaging</option><option>Marketing</option><option>Other</option></select></div>' +
-      '<button class="ghost block" onclick="SFA.addExpense()">Add this cost</button></div>';
+      '<button class="ghost block" onclick="SFA.addExpense()">Add this cost</button>' +
+      petrolHelper() + '</div>';
+  }
+
+  /** Petrol from km: works out a trip's petrol at KM_PER_LITRE and fills the cost form above,
+   *  so she sees the figure and decides whether to add it. The litre price stays on the phone. */
+  var KM_PER_LITRE = 10;
+  function petrolHelper() {
+    return '<div class="hr"></div><h3 style="margin:0 0 4px">Petrol from the km</h3>' +
+      '<div class="sub">Type the km there and back. It works out the petrol at ' + KM_PER_LITRE +
+        ' km a litre; you decide whether to add it.</div>' +
+      '<div class="row"><div class="field" style="margin:0"><label for="pk">Km there and back</label>' +
+        '<input id="pk" type="number" inputmode="decimal" min="0" placeholder="60" oninput="SFA.petrolCalc()"></div>' +
+        '<div class="field" style="margin:0"><label for="pl">Petrol, rand a litre</label>' +
+        '<input id="pl" type="number" inputmode="decimal" min="0" step="0.01" placeholder="23.00" value="' +
+          esc(SF.ls.get('sf.petrolLitre', '')) + '" oninput="SFA.petrolCalc()"></div></div>' +
+      '<div id="pout" class="muted small" style="margin-top:8px"></div>' +
+      '<button class="ghost block" onclick="SFA.petrolFromKm()">Put this in as the petrol cost</button>';
+  }
+  /** The petrol for the km typed, or null when either box is empty. */
+  function petrolCost() {
+    var km = Number(SF.el('pk') && SF.el('pk').value), litre = Number(SF.el('pl') && SF.el('pl').value);
+    if (!(km > 0) || !(litre > 0)) return null;
+    return { km: km, litres: km / KM_PER_LITRE, amount: Math.round(km / KM_PER_LITRE * litre * 100) / 100 };
   }
 
   /** How long this phone's requests have been taking: the round trip, and the server's share of it. */
@@ -1228,6 +1251,20 @@
         (d.history || []).forEach(function (h) { if (h.id === d.marketId) { h.expenses += n; h.profit -= n; } });
       });
       SF.toast('Added');
+    },
+    petrolCalc: function () {
+      var c = petrolCost(), out = SF.el('pout');
+      if (!out) return;
+      out.textContent = c ? c.km + ' km is ' + (Math.round(c.litres * 10) / 10) + ' litres, about ' + money(c.amount) + '.' : '';
+    },
+    petrolFromKm: function () {
+      var c = petrolCost();
+      if (!c) { SF.toast('Type the km and the price of a litre.', true); return; }
+      SF.ls.set('sf.petrolLitre', SF.el('pl').value);
+      SF.el('ed').value = 'Petrol (' + c.km + ' km)';
+      SF.el('ea').value = c.amount.toFixed(2);
+      SF.el('ec').value = 'Travel';
+      SF.toast('Check it, then tap Add this cost');
     },
     dropExpense: function (id) {
       SF.write('deleteExpense', { expenseId: id }, function () {
