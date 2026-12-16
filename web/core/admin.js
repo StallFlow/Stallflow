@@ -899,6 +899,7 @@
         (failed ? '<div class="muted small" style="margin-bottom:10px">' + failed +
           ' change' + (failed === 1 ? '' : 's') + ' that did not go through will be included.</div>' : '') +
         '<button class="block" onclick="SFA.sendReport()">Send report</button>' +
+        SF.supportButton() +
         '<div class="foot">StallFlow · report</div></div></div>';
     }
   });

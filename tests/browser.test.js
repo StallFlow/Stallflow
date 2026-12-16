@@ -12,6 +12,7 @@ const path = require('path');
 const vm = require('vm');
 const http = require('http');
 const crypto = require('crypto');
+const os = require('os');
 const assert = require('assert');
 const { execFileSync } = require('child_process');
 
@@ -213,7 +214,11 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
         body: real + (opts.maps ? '\nwindow.STALLFLOW.mapsKey = "test-key"; window.STALLFLOW.mapsRegion = "za";'
                                 : '\ndelete window.STALLFLOW.mapsKey;') +
           // the stall's poster artwork is off unless a test asks for it, so the plain poster stays covered
-          (opts.art ? '' : '\ndelete window.STALLFLOW.posterArt;') });
+          (opts.art ? '' : '\ndelete window.STALLFLOW.posterArt;') +
+          // Get help on WhatsApp is off unless a test gives it a number
+          (opts.support ? '\nwindow.STALLFLOW.supportWhatsApp = ' + JSON.stringify(opts.support) +
+            '; window.STALLFLOW.supportName = "Jacques";'
+            : '\ndelete window.STALLFLOW.supportWhatsApp; delete window.STALLFLOW.supportName;') });
     });
     page.on('pageerror', (e) => { env.pageErrors = (env.pageErrors || []).concat(String(e)); });
     if (process.env.SF_DEBUG) page.on('console', (m) => { if (m.type() === 'error') console.log('console:', m.text().slice(0, 300)); });
@@ -1425,6 +1430,50 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     assert.strictEqual(await page.locator('.sheet button:has-text("Check for update")').count(), 1);
     assert.strictEqual(await page.locator('.sheet button:has-text("Fix a stuck update")').count(), 1);
     await env.ctx.close();
+  });
+
+  await test('Get help: no number, no button; with one, More opens WhatsApp with a message ready', async () => {
+    let env = await phone({ hash: '#till' });
+    await env.page.evaluate(() => SF.openMore());
+    assert.strictEqual(await env.page.locator('#supportbtn').count(), 0, 'hidden without a number');
+    await env.ctx.close();
+
+    env = await phone({ hash: '#stock', support: '27821234567' });
+    const page = env.page;
+    await page.evaluate(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; });
+    await page.evaluate(() => SF.openMore());
+    assert.strictEqual((await page.textContent('#supportbtn')).trim(), 'WhatsApp Jacques for help');
+    await page.click('#supportbtn');
+    const opened = await page.evaluate(() => window.__opened);
+    assert.strictEqual(opened.length, 1);
+    const u = new URL(opened[0]);
+    assert.strictEqual(u.origin + u.pathname, 'https://wa.me/27821234567');
+    const text = u.searchParams.get('text');
+    assert.ok(/^Hi Jacques, I need help with the .+ app\./.test(text), text);
+    assert.ok(/Screen: Stock · owner · app test/.test(text), text);
+
+    // Also on Report a problem, and it names the screen they came from
+    await page.evaluate(() => SF.go('report'));
+    await page.waitForSelector('#rmsg');
+    await page.click('#supportbtn');
+    const again = await page.evaluate(() => window.__opened);
+    assert.strictEqual(again.length, 2);
+    assert.deepStrictEqual(env.pageErrors || [], []);
+    await env.ctx.close();
+  });
+
+  await test('Get help: the build turns a local number into the WhatsApp form', async () => {
+    const tmp = path.join(os.tmpdir(), 'sf-support-' + process.pid);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.mkdirSync(path.join(tmp, 'stalls', 'demo'), { recursive: true });
+    for (const d of ['web', 'scripts']) fs.cpSync(path.join(ROOT, d), path.join(tmp, d), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'stalls', 'platform.json'), JSON.stringify({ supportWhatsApp: '082 123 4567', supportName: 'Jacques' }));
+    fs.writeFileSync(path.join(tmp, 'stalls', 'demo', 'stall.json'), JSON.stringify({ name: 'Demo', api: 'https://example/exec' }));
+    execFileSync('bash', ['scripts/build-site.sh', 'x'], { cwd: tmp, stdio: 'ignore' });
+    const cfg = fs.readFileSync(path.join(tmp, '_site', 'demo', 'config.js'), 'utf8');
+    assert.ok(/"supportWhatsApp": "27821234567"/.test(cfg), cfg);
+    assert.ok(/"supportName": "Jacques"/.test(cfg), cfg);
+    fs.rmSync(tmp, { recursive: true, force: true });
   });
 
   await test('Till: searching products skips straight to the ones you want', async () => {

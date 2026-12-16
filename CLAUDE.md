@@ -146,6 +146,11 @@ go through `SF.once` so a retried request never runs twice.
 - **Receipts** go out through WhatsApp from the phone (`wa.me` link). The
   customer's number is typed for that one message and never sent to the
   server or kept on the phone.
+- **Get help on WhatsApp** (More, and Report a problem; `SF.getHelp` in sf.js): opens `wa.me`
+  to `supportWhatsApp` (stalls/platform.json, or a stall's own stall.json) with a message already
+  typed. `build-site.sh` puts it in config.js as digits (082… becomes 2782…); blank hides the
+  button. The message names only the stall, screen, role and app version: never a customer, a
+  sale or an email.
 - **Backups** (`SF.backup`, weekly via `autoBackup` from an owner's or
   manager's phone, or Health › Back up now, or the sheet menu) copy every tab
   as plain values into a new spreadsheet in the StallFlow Drive, with
