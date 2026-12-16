@@ -95,6 +95,12 @@ try {
     return { cb, reg, verifier };
   };
 
+  // 1b. Allow pressed in a browser that did not start the sign-in: the page says why.
+  r = await go('/authorize', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ handle: 'nope', decision: 'approve' }) });
+  assert.strictEqual(r.status, 400);
+  assert.ok((await r.text()).includes('Stopped after Allow: This authorization was not started in this browser'), 'the reason is shown');
+
   // 2. The allowed account (any case) gets through, and ChatGPT swaps the code for a token.
   const { cb, reg, verifier } = await signIn('boss@stallflow.co.za');
   assert.strictEqual(cb.status, 302, await cb.clone().text());

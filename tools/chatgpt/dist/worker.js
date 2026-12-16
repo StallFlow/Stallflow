@@ -5194,7 +5194,9 @@ var defaultHandler = {
     } catch (e) {
       if (e instanceof AuthorizationError) {
         if (e.redirectTo) return Response.redirect(e.redirectTo, 302);
-        return page("Sign-in stopped", "<h1>That sign-in has expired</h1><p>Go back to " + esc(pf.app) + " and connect again.</p>", null, 400);
+        const step = url.pathname === "/callback" ? "coming back from Google" : "after Allow";
+        console.log("sign-in stopped", url.pathname, e.code || "", e.description || e.message || "");
+        return page("Sign-in stopped", "<h1>That sign-in has expired</h1><p>Go back to " + esc(pf.app) + ' and connect again.</p><p class="small">Stopped ' + esc(step) + ": " + esc(e.description || e.message || e.code || "no reason given") + "</p>", null, 400);
       }
       throw e;
     }
