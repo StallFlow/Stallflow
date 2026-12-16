@@ -1133,6 +1133,30 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     await env.ctx.close();
   });
 
+  await test('Petrol from the km: works it out at 10 km a litre, fills the cost, and she adds it', async () => {
+    const env = await phone({ hash: '#stock' });
+    const page = env.page;
+    await page.waitForFunction(() => SF.state.data.stock);
+    await page.evaluate(() => { SF.ls.set('sf.tab.numbers', 'costs'); SF.go('numbers'); });
+    await page.waitForSelector('#ed');
+    await page.waitForSelector('#pk');
+    await page.fill('#pk', '60'); await page.fill('#pl', '23.50');
+    await page.dispatchEvent('#pl', 'input');
+    assert.match(await page.textContent('#pout'), /60 km is 6 litres, about R\s?141/);
+    await page.evaluate(() => SFA.petrolFromKm());
+    assert.strictEqual(await page.inputValue('#ed'), 'Petrol (60 km)');
+    assert.strictEqual(await page.inputValue('#ea'), '141.00');
+    assert.strictEqual(await page.inputValue('#ec'), 'Travel');
+    assert.ok(!env.sheets.Expenses.rows.some((r) => /60 km/.test(r[2])), 'nothing is added until she taps Add');
+    await page.evaluate(() => SFA.addExpense());
+    await page.waitForFunction(() => !SF.outbox.pending().length, null, { timeout: 15000 });
+    assert.ok(env.sheets.Expenses.rows.some((r) => r[2] === 'Petrol (60 km)' && Number(r[3]) === 141), 'then it reaches the sheet');
+    await page.evaluate(() => SF.render());
+    await page.waitForSelector('#pl');
+    assert.strictEqual(await page.inputValue('#pl'), '23.50', 'the litre price is remembered on the phone');
+    await env.ctx.close();
+  });
+
   await test('Speed: changes saved up while offline go up as one request, and removing what is already gone is quiet', async () => {
     const env = await phone({ hash: '#stock', seed: shop10 });
     const page = env.page;

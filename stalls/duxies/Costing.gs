@@ -35,7 +35,8 @@ var COSTING = {
   // Which fruit goes into each jam, and how much of the 3 kg each makes up.
   jamFruit: {
     '3 Fruit Marmalade': [['Oranges', 1 / 3], ['Lemons', 1 / 3], ['Grapefruit', 1 / 3]],
-    'Apricot': [['Apricots', 1]], 'Fig': [['Figs', 1]], 'Fig Chunky': [['Figs', 1]],
+    'Apricot': [['Apricots', 1]], 'Apricot Chunky': [['Apricots', 1]],
+    'Fig': [['Figs', 1]], 'Fig Chunky': [['Figs', 1]],
     'Gooseberry': [['Gooseberries', 1]],
     'Gooseberry / Strawberry': [['Gooseberries', 0.5], ['Strawberries', 0.5]],
     'Granadilla': [['Granadillas', 1]],
