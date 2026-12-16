@@ -84,8 +84,8 @@ try {
     assert.ok(P.consent.every((t) => html.includes(t)), html);
     assert.strictEqual(a.headers.get('x-frame-options'), 'DENY', 'the consent page cannot be framed');
     const handle = html.match(/name="handle" value="([^"]+)"/)[1];
-    a = await go('/authorize', { method: 'POST', headers: { cookie: cookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ handle, decision: 'approve' }) });
+    assert.ok(html.includes('method="get" action="/authorize/decide"'), 'Allow is a plain GET, so the Lax cookie always goes with it');
+    a = await go('/authorize/decide?' + new URLSearchParams({ handle, decision: 'approve' }), { headers: { cookie: cookieHeader(jar) } });
     assert.strictEqual(a.status, 302); cookies(a, jar);
     const g = new URL(a.headers.get('location'));
     assert.strictEqual(g.origin + g.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
@@ -94,6 +94,11 @@ try {
     const cb = await go('/callback?code=good&state=' + encodeURIComponent(g.searchParams.get('state')), { headers: { cookie: cookieHeader(jar) } });
     return { cb, reg, verifier };
   };
+
+  // 1c. The old form POST still works for a page opened before the change (cookie missing here: refused with a reason).
+  r = await go('/authorize/decide?handle=nope&decision=approve');
+  assert.strictEqual(r.status, 400);
+  assert.ok((await r.text()).includes('Stopped after Allow'), 'GET Allow without the cookie says why');
 
   // 1b. Allow pressed in a browser that did not start the sign-in: the page says why.
   r = await go('/authorize', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
