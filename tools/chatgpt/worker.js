@@ -73,7 +73,7 @@ const page = (title, body, headers, status) => {
   return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(title) + '</title>' +
     '<style>body{font:16px/1.5 system-ui,sans-serif;max-width:30rem;margin:3rem auto;padding:0 1rem;color:#2a2421;background:#fbf7f2}' +
-    'h1{font-size:1.3rem}ul{padding-left:1.2rem}button{font:inherit;padding:.7rem 1.2rem;border-radius:.6rem;border:0;margin:.3rem .4rem 0 0;cursor:pointer}' +
+    'h1{font-size:1.3rem}ul{padding-left:1.2rem}.btn{display:inline-block;text-decoration:none;font:inherit;padding:.7rem 1.2rem;border-radius:.6rem;border:0;margin:.3rem .4rem 0 0;cursor:pointer}' +
     '.go{background:#3d6b4f;color:#fff}.no{background:#e8e1d9;color:#2a2421}.small{font-size:.85rem;color:#6b625b}</style></head><body>' +
     body + '</body></html>', { status: status || 200, headers: h });
 };
@@ -88,42 +88,64 @@ const claims = (idToken) => {
   return JSON.parse(new TextDecoder().decode(Uint8Array.from(json, (c) => c.charCodeAt(0))));
 };
 
+/* ---- sign-in steps kept in KV for 10 minutes, each id used once ---- */
+
+const STEP_TTL = 600;
+const stash = async (env, kind, record) => {
+  const id = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  await env.OAUTH_KV.put('sf-step:' + kind + ':' + id, JSON.stringify(record), { expirationTtl: STEP_TTL });
+  return id;
+};
+const unstash = async (env, kind, id) => {
+  if (!id || !/^[A-Za-z0-9_-]{20,80}$/.test(id)) return null;
+  const key = 'sf-step:' + kind + ':' + id, raw = await env.OAUTH_KV.get(key);
+  if (!raw) return null;
+  await env.OAUTH_KV.delete(key);
+  try { return JSON.parse(raw); } catch (e) { return null; }
+};
+const stopped = (pf, step, why) => {
+  console.log('sign-in stopped', step, why);
+  return page('Sign-in stopped', '<h1>That sign-in has expired</h1><p>Go back to ' + esc(pf.app) + ' and connect again.</p>' +
+    '<p class="small">Stopped ' + esc(step) + ': ' + esc(why) + '</p>', null, 400);
+};
+
 /* ---- /authorize, /callback: who is connecting ---- */
 
 const defaultHandler = {
   async fetch(req, env) {
     const url = new URL(req.url), oauth = env.OAUTH_PROVIDER, pf = profileOf(env);
     try {
+      // Sign-in steps are kept server-side in KV under a random single-use id, not tied to a browser
+      // cookie: Claude's sign-in window keeps no cookies between pages, so the library's cookie-bound
+      // consent ("not started in this browser") always failed there. What the cookie guarded against, a
+      // stranger's app getting your sign-in, is covered by the consent page naming the app and where it
+      // sends you back to, by Google's own sign-in, and by ALLOWED_EMAILS.
       if (url.pathname === '/authorize' && req.method === 'GET') {
         const request = await oauth.parseAuthRequest(req);
         const client = await oauth.lookupClient(request.clientId);
-        const consent = await oauth.beginConsent(request);
+        const id = await stash(env, 'consent', { request });
         const who = esc((client && client.clientName) || 'An app');
+        let back = '';
+        try { back = new URL(request.redirectUri).host; } catch (e) { back = ''; }
+        const go = (d) => '/authorize/decide?' + new URLSearchParams({ handle: id, decision: d });
         return page('Connect to StallFlow',
           '<h1>' + who + ' ' + esc(pf.wants) + '</h1>' +
           '<p>If you allow it, it can:</p><ul>' + pf.can.map((c) => '<li>' + esc(c) + '</li>').join('') + '</ul>' +
           '<p>' + esc(pf.cannot) + '</p>' +
-          '<p class="small">Next you sign in with Google. Only accounts StallFlow has allowed get in.</p>' +
-          '<form method="get" action="/authorize/decide"><input type="hidden" name="handle" value="' + esc(consent.handle) + '">' +
-          '<button class="go" name="decision" value="approve">Allow and sign in with Google</button>' +
-          '<button class="no" name="decision" value="deny">Cancel</button></form>', consent.headers);
+          '<p class="small">After signing in you go back to <b>' + esc(back) + '</b>. Only allow it if you started this from ' + esc(pf.app) + '.' +
+          ' Next you sign in with Google. Only accounts StallFlow has allowed get in.</p>' +
+          '<p><a class="btn go" href="' + esc(go('approve')) + '">Allow and sign in with Google</a>' +
+          '<a class="btn no" href="' + esc(go('deny')) + '">Cancel</a></p>');
       }
 
-      // Allow / Cancel. A plain GET, not a form POST: some sign-in windows (Claude's among them) open the
-      // page in a way that makes a POST count as cross-site, so the browser drops the SameSite=Lax cookie that
-      // ties this step to the page, and the library refuses ("not started in this browser"). A top-level GET
-      // always carries it. The handle is single-use and bound to that cookie, so this is no weaker. POST is
-      // still accepted for pages opened before this change.
-      if ((url.pathname === '/authorize/decide' && req.method === 'GET') || (url.pathname === '/authorize' && req.method === 'POST')) {
-        const form = req.method === 'POST' ? await req.formData() : url.searchParams;
-        const handle = String(form.get('handle') || '');
-        if (form.get('decision') !== 'approve') {
-          const denied = await oauth.denyConsent(req, handle);
-          return new Response(null, { status: 302, headers: denied.headers });
+      if (url.pathname === '/authorize/decide' && req.method === 'GET') {
+        const kept = await unstash(env, 'consent', url.searchParams.get('handle'));
+        if (!kept) return stopped(pf, 'after Allow', 'this sign-in page has expired or was already used');
+        if (url.searchParams.get('decision') !== 'approve') {
+          return Response.redirect(authorizationErrorRedirect(kept.request, 'access_denied'), 302);
         }
-        const approved = await oauth.approveConsent(req, handle);
         const verifier = crypto.randomUUID() + crypto.randomUUID();
-        const { state, headers } = await oauth.beginUpstream(approved.request, { data: { verifier }, headers: approved.headers });
+        const state = await stash(env, 'upstream', { request: kept.request, verifier });
         const g = new URL(GOOGLE_AUTH);
         g.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
         g.searchParams.set('redirect_uri', url.origin + '/callback');
@@ -133,12 +155,13 @@ const defaultHandler = {
         g.searchParams.set('code_challenge', await s256(verifier));
         g.searchParams.set('code_challenge_method', 'S256');
         g.searchParams.set('prompt', 'select_account');
-        headers.set('Location', g.toString());
-        return new Response(null, { status: 302, headers });
+        return new Response(null, { status: 302, headers: { Location: g.toString(), 'cache-control': 'no-store' } });
       }
 
       if (url.pathname === '/callback' && req.method === 'GET') {
-        const { request: original, data, headers } = await oauth.finishUpstream(req);
+        const kept = await unstash(env, 'upstream', url.searchParams.get('state'));
+        if (!kept) return stopped(pf, 'coming back from Google', 'this sign-in has expired or was already used');
+        const original = kept.request, data = { verifier: kept.verifier }, headers = new Headers({ 'cache-control': 'no-store' });
         const code = url.searchParams.get('code');
         const refuse = () => { headers.set('Location', authorizationErrorRedirect(original, 'access_denied')); return new Response(null, { status: 302, headers }); };
         if (url.searchParams.get('error') || !code) return refuse();
@@ -173,7 +196,7 @@ const defaultHandler = {
       if (e instanceof AuthorizationError) {
         if (e.redirectTo) return Response.redirect(e.redirectTo, 302);
         // Say which step stopped and why (the library's own words, never a token), and log it for Cloudflare's logs.
-        const step = url.pathname === '/callback' ? 'coming back from Google' : url.pathname === '/authorize' && req.method === 'GET' ? 'opening' : 'after Allow';
+        const step = url.pathname === '/callback' ? 'coming back from Google' : url.pathname === '/authorize/decide' ? 'after Allow' : 'opening';
         console.log('sign-in stopped', url.pathname, e.code || '', e.description || e.message || '');
         return page('Sign-in stopped', '<h1>That sign-in has expired</h1><p>Go back to ' + esc(pf.app) + ' and connect again.</p>' +
           '<p class="small">Stopped ' + esc(step) + ': ' + esc(e.description || e.message || e.code || 'no reason given') + '</p>', null, 400);
