@@ -83,28 +83,29 @@ try {
     const html = await a.text(); cookies(a, jar);
     assert.ok(P.consent.every((t) => html.includes(t)), html);
     assert.strictEqual(a.headers.get('x-frame-options'), 'DENY', 'the consent page cannot be framed');
-    const handle = html.match(/name="handle" value="([^"]+)"/)[1];
-    assert.ok(html.includes('method="get" action="/authorize/decide"'), 'Allow is a plain GET, so the Lax cookie always goes with it');
-    a = await go('/authorize/decide?' + new URLSearchParams({ handle, decision: 'approve' }), { headers: { cookie: cookieHeader(jar) } });
+    const allow = html.match(/href="(\/authorize\/decide\?[^"]+decision=approve)"/)[1].replace(/&amp;/g, '&');
+    assert.ok(html.includes('go back to <b>' + new URL(P.redirect).host + '</b>'), 'the page names where you go back to');
+    // No cookies at all from here on: Claude's sign-in window keeps none.
+    a = await go(allow);
     assert.strictEqual(a.status, 302); cookies(a, jar);
     const g = new URL(a.headers.get('location'));
     assert.strictEqual(g.origin + g.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
     assert.strictEqual(g.searchParams.get('client_id'), CLIENT); assert.strictEqual(g.searchParams.get('scope'), 'openid email');
     assert.strictEqual(g.searchParams.get('redirect_uri'), O + '/callback');
-    const cb = await go('/callback?code=good&state=' + encodeURIComponent(g.searchParams.get('state')), { headers: { cookie: cookieHeader(jar) } });
+    const cb = await go('/callback?code=good&state=' + encodeURIComponent(g.searchParams.get('state')));
+    if (!extra || !Object.keys(extra).length) {
+      const again = await go(allow);
+      assert.strictEqual(again.status, 400, 'an Allow link works once only');
+    }
     return { cb, reg, verifier };
   };
 
-  // 1c. The old form POST still works for a page opened before the change (cookie missing here: refused with a reason).
-  r = await go('/authorize/decide?handle=nope&decision=approve');
+  // 1b. Allow with a made-up or already-used id: the page says which step and why.
+  r = await go('/authorize/decide?handle=' + 'x'.repeat(43) + '&decision=approve');
   assert.strictEqual(r.status, 400);
-  assert.ok((await r.text()).includes('Stopped after Allow'), 'GET Allow without the cookie says why');
-
-  // 1b. Allow pressed in a browser that did not start the sign-in: the page says why.
-  r = await go('/authorize', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ handle: 'nope', decision: 'approve' }) });
-  assert.strictEqual(r.status, 400);
-  assert.ok((await r.text()).includes('Stopped after Allow: This authorization was not started in this browser'), 'the reason is shown');
+  assert.ok((await r.text()).includes('Stopped after Allow: this sign-in page has expired or was already used'), 'the reason is shown');
+  r = await go('/callback?code=c&state=' + 'y'.repeat(43));
+  assert.ok((await r.text()).includes('Stopped coming back from Google'), 'callback with an unknown state says why');
 
   // 2. The allowed account (any case) gets through, and ChatGPT swaps the code for a token.
   const { cb, reg, verifier } = await signIn('boss@stallflow.co.za');
@@ -138,6 +139,22 @@ try {
   assert.strictEqual(r.status, 413);
   r = await go('/mcp', { method: 'POST', headers: { authorization: 'Bearer nope' }, body: '{}' });
   assert.strictEqual(r.status, 401, 'a made-up token is refused');
+
+  // 3c. Cancel sends the app an access_denied, with its state.
+  {
+    const reg2 = await (await go('/register', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: P.app, redirect_uris: [P.redirect], token_endpoint_auth_method: 'none' }) })).json();
+    const v2 = b64u(randomBytes(32));
+    const q2 = new URLSearchParams({ response_type: 'code', client_id: reg2.client_id, redirect_uri: P.redirect, state: 'c4',
+      code_challenge: b64u(createHash('sha256').update(v2).digest()), code_challenge_method: 'S256', resource: O + '/mcp' });
+    if (P.scope) q2.set('scope', P.scope);
+    const h2 = await (await go('/authorize?' + q2)).text();
+    const deny = h2.match(/href="(\/authorize\/decide\?[^"]+decision=deny)"/)[1].replace(/&amp;/g, '&');
+    const d = await go(deny);
+    assert.strictEqual(d.status, 302);
+    const loc = new URL(d.headers.get('location'));
+    assert.ok(loc.searchParams.get('error') === 'access_denied' && loc.searchParams.get('state') === 'c4', loc.toString());
+  }
 
   // 4. Anyone else, or a token not meant for this app, is turned away at Google's step.
   for (const [email, extra, why] of [['someone@gmail.com', {}, 'not on the list'],
