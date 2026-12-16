@@ -104,13 +104,19 @@ const defaultHandler = {
           '<p>If you allow it, it can:</p><ul>' + pf.can.map((c) => '<li>' + esc(c) + '</li>').join('') + '</ul>' +
           '<p>' + esc(pf.cannot) + '</p>' +
           '<p class="small">Next you sign in with Google. Only accounts StallFlow has allowed get in.</p>' +
-          '<form method="post" action="/authorize"><input type="hidden" name="handle" value="' + esc(consent.handle) + '">' +
+          '<form method="get" action="/authorize/decide"><input type="hidden" name="handle" value="' + esc(consent.handle) + '">' +
           '<button class="go" name="decision" value="approve">Allow and sign in with Google</button>' +
           '<button class="no" name="decision" value="deny">Cancel</button></form>', consent.headers);
       }
 
-      if (url.pathname === '/authorize' && req.method === 'POST') {
-        const form = await req.formData(), handle = String(form.get('handle') || '');
+      // Allow / Cancel. A plain GET, not a form POST: some sign-in windows (Claude's among them) open the
+      // page in a way that makes a POST count as cross-site, so the browser drops the SameSite=Lax cookie that
+      // ties this step to the page, and the library refuses ("not started in this browser"). A top-level GET
+      // always carries it. The handle is single-use and bound to that cookie, so this is no weaker. POST is
+      // still accepted for pages opened before this change.
+      if ((url.pathname === '/authorize/decide' && req.method === 'GET') || (url.pathname === '/authorize' && req.method === 'POST')) {
+        const form = req.method === 'POST' ? await req.formData() : url.searchParams;
+        const handle = String(form.get('handle') || '');
         if (form.get('decision') !== 'approve') {
           const denied = await oauth.denyConsent(req, handle);
           return new Response(null, { status: 302, headers: denied.headers });
@@ -167,7 +173,7 @@ const defaultHandler = {
       if (e instanceof AuthorizationError) {
         if (e.redirectTo) return Response.redirect(e.redirectTo, 302);
         // Say which step stopped and why (the library's own words, never a token), and log it for Cloudflare's logs.
-        const step = url.pathname === '/callback' ? 'coming back from Google' : 'after Allow';
+        const step = url.pathname === '/callback' ? 'coming back from Google' : url.pathname === '/authorize' && req.method === 'GET' ? 'opening' : 'after Allow';
         console.log('sign-in stopped', url.pathname, e.code || '', e.description || e.message || '');
         return page('Sign-in stopped', '<h1>That sign-in has expired</h1><p>Go back to ' + esc(pf.app) + ' and connect again.</p>' +
           '<p class="small">Stopped ' + esc(step) + ': ' + esc(e.description || e.message || e.code || 'no reason given') + '</p>', null, 400);
