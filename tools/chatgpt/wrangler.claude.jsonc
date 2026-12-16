@@ -1,0 +1,19 @@
+// The Claude sign-in connector: the same Worker as wrangler.jsonc, with CONNECTOR=claude.
+// Deploy:  cd tools/chatgpt && npx wrangler deploy -c wrangler.claude.jsonc
+//          (or paste dist/worker.js into a second Worker in the Cloudflare dashboard)
+{
+  "name": "stallflow-claude-duxies",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  // Its own KV namespace, so Claude's and ChatGPT's sign-ins never mix.
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "PUT-THE-CLAUDE-KV-NAMESPACE-ID-HERE" }],
+  "vars": {
+    "CONNECTOR": "claude",
+    "STALL_API": "https://script.google.com/macros/s/AKfycbzT__IC8WZBjSLa5mE067GriRLSXNTQRcpsiMcazDqbOdnHHGfCw4NodxhNbaWwetEw4w/exec",
+    "ALLOWED_EMAILS": "stallflow910803@gmail.com",
+    "GOOGLE_CLIENT_ID": "385335470126-0c11amdmojlqns2tdhv9qfch6227ti7c.apps.googleusercontent.com"
+  }
+  // Secrets (never in this file):  npx wrangler secret put GOOGLE_CLIENT_SECRET -c wrangler.claude.jsonc
+  //                                npx wrangler secret put STALL_KEY -c wrangler.claude.jsonc   (Settings › Claude connector)
+}

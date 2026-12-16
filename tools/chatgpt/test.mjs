@@ -1,4 +1,4 @@
-// node tools/chatgpt/test.mjs : the whole ChatGPT sign-in and a tool call, in workerd (Miniflare),
+// node tools/chatgpt/test.mjs : the whole sign-in and a tool call, for ChatGPT and for Claude, in workerd (Miniflare),
 // against a pretend Google token endpoint and a pretend Apps Script that redirects like the real one.
 // Needs: cd tools/chatgpt && npm install (see README.md).
 import http from 'node:http';
@@ -37,12 +37,23 @@ const M = 'http://127.0.0.1:' + mock.address().port;
 
 const out = await build({ entryPoints: [here + 'worker.js'], bundle: true, format: 'esm', platform: 'neutral',
   mainFields: ['module', 'main'], external: ['cloudflare:*'], write: false, nodePaths: (process.env.NODE_PATH || '').split(':').filter(Boolean) });
+const O = 'https://relay.test';
+const PROFILES = {
+  chatgpt: { param: 'design', app: 'ChatGPT', redirect: 'https://chatgpt.com/connector_platform_oauth_redirect', scope: 'design',
+             consent: ['ChatGPT wants to use StallFlow for artwork', 'cannot see cost prices'] },
+  // Claude registers itself, may ask for no scope at all, and comes back to claude.ai.
+  claude: { param: 'mcp', app: 'Claude', redirect: 'https://claude.ai/api/mcp/auth_callback', scope: '',
+            consent: ['Claude wants to help run StallFlow', 'never sees customers'] }
+};
+const bindings = (connector, emails) => ({ STALL_API: M + '/exec', STALL_KEY: KEY, ALLOWED_EMAILS: emails,
+  GOOGLE_CLIENT_ID: CLIENT, GOOGLE_CLIENT_SECRET: 'shh', GOOGLE_TOKEN_URL: M + '/google-token', ...(connector ? { CONNECTOR: connector } : {}) });
+
+for (const [name, P] of Object.entries(PROFILES)) {
+const connector = name === 'chatgpt' ? '' : name;               // chatgpt is the default when CONNECTOR is unset
 const mf = new Miniflare({
   modules: true, script: out.outputFiles[0].text, compatibilityDate: '2026-01-01', kvNamespaces: ['OAUTH_KV'],
-  bindings: { STALL_API: M + '/exec', STALL_KEY: KEY, ALLOWED_EMAILS: 'Boss@StallFlow.co.za, other@x.com',
-    GOOGLE_CLIENT_ID: CLIENT, GOOGLE_CLIENT_SECRET: 'shh', GOOGLE_TOKEN_URL: M + '/google-token' }
+  bindings: bindings(connector, 'Boss@StallFlow.co.za, other@x.com')
 });
-const O = 'https://relay.test';
 const go = (path, init) => mf.dispatchFetch(O + path, { redirect: 'manual', ...init });
 const cookies = (r, jar) => { (r.headers.getSetCookie ? r.headers.getSetCookie() : []).forEach((c) => { const [kv] = c.split(';'); const [k, v] = kv.split('='); jar[k] = v; }); return jar; };
 const cookieHeader = (jar) => Object.entries(jar).map(([k, v]) => k + '=' + v).join('; ');
@@ -60,16 +71,17 @@ try {
   const signIn = async (email, extra) => {
     googleSays = { iss: 'https://accounts.google.com', aud: CLIENT, email, email_verified: true, exp: Math.floor(Date.now() / 1000) + 600, ...extra };
     const reg = await (await go('/register', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ client_name: 'ChatGPT', redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'], token_endpoint_auth_method: 'none' }) })).json();
+      body: JSON.stringify({ client_name: P.app, redirect_uris: [P.redirect], token_endpoint_auth_method: 'none' }) })).json();
     assert.ok(reg.client_id, JSON.stringify(reg));
     const verifier = b64u(randomBytes(32)), challenge = b64u(createHash('sha256').update(verifier).digest());
-    const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: 'https://chatgpt.com/connector_platform_oauth_redirect',
-      scope: 'design', state: 'st8', code_challenge: challenge, code_challenge_method: 'S256', resource: O + '/mcp' });
+    const q = new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: P.redirect,
+      state: 'st8', code_challenge: challenge, code_challenge_method: 'S256', resource: O + '/mcp' });
+    if (P.scope) q.set('scope', P.scope);
     const jar = {};
     let a = await go('/authorize?' + q);
     assert.strictEqual(a.status, 200);
     const html = await a.text(); cookies(a, jar);
-    assert.ok(html.includes('ChatGPT wants to use StallFlow for artwork') && html.includes('cannot see cost prices'));
+    assert.ok(P.consent.every((t) => html.includes(t)), html);
     assert.strictEqual(a.headers.get('x-frame-options'), 'DENY', 'the consent page cannot be framed');
     const handle = html.match(/name="handle" value="([^"]+)"/)[1];
     a = await go('/authorize', { method: 'POST', headers: { cookie: cookieHeader(jar), 'content-type': 'application/x-www-form-urlencoded' },
@@ -87,11 +99,11 @@ try {
   const { cb, reg, verifier } = await signIn('boss@stallflow.co.za');
   assert.strictEqual(cb.status, 302, await cb.clone().text());
   const back = new URL(cb.headers.get('location'));
-  assert.strictEqual(back.origin + back.pathname, 'https://chatgpt.com/connector_platform_oauth_redirect');
+  assert.strictEqual(back.origin + back.pathname, P.redirect);
   assert.strictEqual(back.searchParams.get('state'), 'st8');
   const tok = await (await go('/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'authorization_code', code: back.searchParams.get('code'), client_id: reg.client_id,
-      redirect_uri: 'https://chatgpt.com/connector_platform_oauth_redirect', code_verifier: verifier, resource: O + '/mcp' }) })).json();
+      redirect_uri: P.redirect, code_verifier: verifier, resource: O + '/mcp' }) })).json();
   assert.ok(tok.access_token && tok.refresh_token, JSON.stringify(tok));
 
   // 3. A tool call goes to the stall with the stall's key, which ChatGPT never had.
@@ -99,8 +111,16 @@ try {
   r = await go('/mcp', { method: 'POST', headers: auth, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
   assert.strictEqual(r.status, 200);
   assert.strictEqual((await r.json()).result.tools[0].name, 'brand_kit', 'the Apps Script redirect was followed');
-  assert.ok(seen.url === '/exec?design=' + KEY && seen.type === 'text/plain', 'key added here, sent as text/plain');
-  assert.ok(!JSON.stringify(tok).includes(KEY), 'ChatGPT never sees the stall key');
+  assert.ok(seen.url === '/exec?' + P.param + '=' + KEY && seen.type === 'text/plain', 'key added here, sent as text/plain: ' + seen.url);
+  assert.ok(!JSON.stringify(tok).includes(KEY), P.app + ' never sees the stall key');
+
+  // 3b. Staying connected: the app swaps its refresh token for a new pair without signing in again.
+  const ref = await (await go('/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: tok.refresh_token, client_id: reg.client_id }) })).json();
+  assert.ok(ref.access_token && ref.refresh_token, 'refresh works: ' + JSON.stringify(ref));
+  r = await go('/mcp', { method: 'POST', headers: { authorization: 'Bearer ' + ref.access_token, 'content-type': 'application/json' },
+    body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
+  assert.strictEqual(r.status, 200, 'the refreshed token works');
   r = await go('/mcp', { method: 'POST', headers: auth, body: '{"jsonrpc":"2.0","method":"notifications/initialized"}' });
   assert.strictEqual(r.status, 202, 'a notification gets 202');
   r = await go('/mcp', { method: 'POST', headers: auth, body: 'x'.repeat(20001) });
@@ -120,11 +140,13 @@ try {
 
   // 5. Taken off the list after signing in: the next call is refused.
   await mf.setOptions({ modules: true, script: out.outputFiles[0].text, compatibilityDate: '2026-01-01', kvNamespaces: ['OAUTH_KV'],
-    bindings: { STALL_API: M + '/exec', STALL_KEY: KEY, ALLOWED_EMAILS: 'other@x.com', GOOGLE_CLIENT_ID: CLIENT, GOOGLE_CLIENT_SECRET: 'shh', GOOGLE_TOKEN_URL: M + '/google-token' } });
+    bindings: bindings(connector, 'other@x.com') });
   r = await go('/mcp', { method: 'POST', headers: auth, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
   assert.ok(r.status === 403 || r.status === 401, 'removed from the list: ' + r.status);
 
-  console.log('chatgpt relay ok');
+  console.log(name + ' relay ok');
 } finally {
-  await mf.dispose(); mock.close();
+  await mf.dispose();
 }
+}
+mock.close();

@@ -205,6 +205,10 @@ go through `SF.once` so a retried request never runs twice.
   customers' names or numbers; products are switched off, never deleted.
   Only the key's hash is stored; every call is audited as `Claude (connector)`.
   A new tool must be added to that list and justified; do not widen it casually.
+  **Claude with Google sign-in** (since Dec 2026): the same Worker as the ChatGPT one
+  (`tools/chatgpt/`) with `CONNECTOR=claude` holds the key as a secret and adds it as `?mcp=`; Claude
+  adds the Worker's `/mcp` once and signs in with Google (OAuth, refresh lasts while used, 90 days
+  idle). The old key-in-the-address relay (`tools/relay/`) still works but is no longer the way.
 - **ChatGPT as a design connector** (`server/Support.gs`, `SF.DESIGN_TOOLS`; relay in `tools/chatgpt/`):
   a second connector with its own key (`designKey`/`designOff`/`designStatus`, same administrator-only
   rule), reached as `<api>?design=KEY` and only through the relay, which signs people in with Google

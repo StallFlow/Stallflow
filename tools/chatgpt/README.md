@@ -1,4 +1,13 @@
-# StallFlow design connector for ChatGPT
+# StallFlow sign-in connectors (ChatGPT and Claude)
+
+One Worker, two jobs, chosen by its `CONNECTOR` setting:
+
+- **ChatGPT for artwork** (`CONNECTOR` unset or `chatgpt`, `wrangler.jsonc`): below.
+- **Claude, signed in with Google** (`CONNECTOR=claude`, `wrangler.claude.jsonc`): see
+  [Claude with Google sign-in](#claude-with-google-sign-in). It replaces the old
+  key-in-the-address connector (`tools/relay/`).
+
+## ChatGPT for artwork
 
 ChatGPT gets to read a stall's **brand kit** (name, colours, label look, order links), its
 **products and prices**, and can save **one design note**. It uses that to make posts,
@@ -51,10 +60,50 @@ your plan allows writes and Phase 2 (colours, label logo, poster art) is worth b
    products, then save a design note saying 'ChatGPT connected'."* Check the note under
    Settings › ChatGPT for artwork.
 
+## Claude with Google sign-in
+
+Claude is added once, like any other connector: you paste a plain address with no key in it,
+sign in with Google, and Claude keeps itself signed in. The stall key lives only in Cloudflare.
+
+```
+Claude ──OAuth──▶ this Worker ──Google sign-in──▶ only ALLOWED_EMAILS get in
+       ──/mcp───▶ this Worker ──?mcp=STALL_KEY──▶ the stall's Apps Script (SF.ASSISTANT_TOOLS)
+```
+
+**How long it stays connected.** Claude refreshes its sign-in by itself. Each refresh moves the
+end date 90 days on, so it only lapses after **90 days with no use at all**; then you press
+Connect once and sign in again. Nothing else expires.
+
+**What still stops it** (on purpose): switching the Claude connector off in StallFlow, making a
+new key there (then paste the new one into Cloudflare as `STALL_KEY`), or taking the email off
+`ALLOWED_EMAILS`.
+
+### Setting it up (about 20 minutes, R0)
+
+1. **The stall key.** StallFlow › More › Settings › **Claude connector** › Make a new address.
+   Copy the part after `mcp=`. Do not paste it into any chat.
+2. **Google sign-in client.** The same Web client as above: add
+   `https://stallflow-claude-duxies.<your-name>.workers.dev/callback` to its *Authorised redirect
+   URIs*. Use the same client secret.
+3. **Cloudflare** (free plan):
+   - KV › Create a namespace `stallflow-claude-oauth`.
+   - Create a Worker `stallflow-claude-duxies` and paste `dist/worker.js` into it (or put the
+     KV id in `wrangler.claude.jsonc` and run `npx wrangler deploy -c wrangler.claude.jsonc`).
+   - Bindings: the KV namespace as `OAUTH_KV`.
+   - Variables: `CONNECTOR` = `claude`, plus `STALL_API`, `ALLOWED_EMAILS`, `GOOGLE_CLIENT_ID`
+     as in `wrangler.claude.jsonc`. **Secrets:** `GOOGLE_CLIENT_SECRET` and `STALL_KEY` (step 1).
+   - Compatibility flags: add `global_fetch_strictly_public`.
+   - Open `https://stallflow-claude-duxies.<your-name>.workers.dev/`: it should say
+     "StallFlow connector".
+4. **Claude:** Settings › Connectors: remove the old StallFlow entries, then **Add custom
+   connector**. Name `StallFlow`, URL `https://stallflow-claude-duxies.<your-name>.workers.dev/mcp`.
+   Press **Connect**, allow, and sign in with an allowed Google account.
+5. **Test.** Ask Claude: *"Use StallFlow to read the stock."*
+
 ## Changing it
 
 - Edit `worker.js`, run `npm test` (Miniflare: the full sign-in against pretend Google and
   Apps Script), then `npm run bundle` and commit `dist/worker.js` with it.
 - A new tool goes in `SF.DESIGN_TOOLS` with a test in `tests/server.test.js`. Keep it to what a
   designer needs; never cost prices, money, orders, customers or people.
-- One Worker per stall (each has its own `STALL_API` and `STALL_KEY`).
+- One Worker per stall and per connector (each has its own `STALL_API`, `STALL_KEY` and KV).
