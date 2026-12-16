@@ -1555,7 +1555,9 @@
             '<li>Open the Claude app, then Settings \u203a Connectors \u203a Add custom connector.</li>' +
             '<li>Name it StallFlow and paste the address.</li>' +
             '<li>Anyone with this address can change your stock, so do not post or forward it. ' +
-              'If it leaks, switch it off here.</li></ol></div>';
+              'If it leaks, switch it off here.</li>' +
+            '<li>To stay signed in with Google instead (nothing to paste into Claude, nothing to lapse): put the part after ' +
+              'mcp= in the Claude sign-in relay as the secret STALL_KEY, and add the relay\u2019s /mcp address in Claude (see the setup guide).</li></ol></div>';
         var bt = SF.el('claudebtns'); if (bt) bt.innerHTML = SFA.claudeButtons(true);
       }).catch(function () { SF.toast('That did not go through. Try again with signal.', true); });
     },

@@ -1,4 +1,10 @@
-// StallFlow design connector for ChatGPT (Cloudflare Worker).
+// StallFlow sign-in connector (Cloudflare Worker), for ChatGPT (artwork) and for Claude (the till).
+//
+// One Worker, two profiles, chosen by the CONNECTOR setting:
+//   CONNECTOR=chatgpt (or unset)  ChatGPT's design connector: ?design=STALL_KEY, SF.DESIGN_TOOLS
+//   CONNECTOR=claude              Claude's connector:         ?mcp=STALL_KEY,    SF.ASSISTANT_TOOLS
+// Either way the app (ChatGPT or claude.ai) is added once by its address, the person signs in with
+// Google, and the app keeps a refresh token: no key is ever pasted into the app or its address.
 //
 // ChatGPT's custom apps (developer mode) want a remote MCP server that signs people in with
 // OAuth. Google Apps Script cannot be that server (it answers every request with a redirect and
@@ -17,6 +23,8 @@
 //   GOOGLE_CLIENT_ID       a Google OAuth "Web application" client
 //   GOOGLE_CLIENT_SECRET   (secret) that client's secret
 //   STALL_KEY              (secret) the key from StallFlow › Settings › ChatGPT for artwork
+//                          (CONNECTOR=claude: the key from Settings › Claude connector)
+//   CONNECTOR              chatgpt (default) or claude
 //   OAUTH_KV               a KV namespace binding (tokens, stored hashed by the library)
 
 import { OAuthProvider, authorizationErrorRedirect, AuthorizationError } from '@cloudflare/workers-oauth-provider';
@@ -24,6 +32,32 @@ import { OAuthProvider, authorizationErrorRedirect, AuthorizationError } from '@
 const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
 const MAX_BODY = 20000;
+const DAY = 60 * 60 * 24;
+
+/** What each kind of connector may reach and how its sign-in reads. The stall enforces the tools. */
+const PROFILES = {
+  chatgpt: {
+    param: 'design', scope: 'design', requireScope: true, title: 'StallFlow for ChatGPT', name: 'StallFlow design connector',
+    app: 'ChatGPT', wants: 'wants to use StallFlow for artwork',
+    can: ['read the shop\'s name, colours, label look and order page links',
+          'read the products that are on sale, with prices and stock',
+          'save one short design note for the owner'],
+    cannot: 'It cannot see cost prices, money, orders or customers, and cannot change stock or prices.',
+    refresh: { refreshTokenTTL: DAY * 30 }
+  },
+  claude: {
+    // Claude may not ask for a scope, so none is required. The grant lives as long as Claude uses
+    // it: every refresh moves its end 90 days on, so it only lapses after 90 days without a call.
+    param: 'mcp', scope: 'stallflow', requireScope: false, title: 'StallFlow for Claude', name: 'StallFlow connector',
+    app: 'Claude', wants: 'wants to help run StallFlow',
+    can: ['read stock, products, problems and the latest stocktake',
+          'add a product, set a price, adjust stock, switch a product on or off',
+          'read a market\'s sales and correct them when the owner asks (every change is noted and audited)'],
+    cannot: 'It never sees customers\' names or numbers, and cannot touch markets, PINs or people.',
+    refresh: { refreshTokenTTL: DAY * 90, refreshTokenIdleTTL: DAY * 90 }
+  }
+};
+const profileOf = (env) => PROFILES[String((env && env.CONNECTOR) || 'chatgpt').toLowerCase()] || PROFILES.chatgpt;
 
 const allowed = (env, email) => String(env.ALLOWED_EMAILS || '').toLowerCase().split(',')
   .map((s) => s.trim()).filter(Boolean).includes(String(email || '').toLowerCase());
@@ -58,7 +92,7 @@ const claims = (idToken) => {
 
 const defaultHandler = {
   async fetch(req, env) {
-    const url = new URL(req.url), oauth = env.OAUTH_PROVIDER;
+    const url = new URL(req.url), oauth = env.OAUTH_PROVIDER, pf = profileOf(env);
     try {
       if (url.pathname === '/authorize' && req.method === 'GET') {
         const request = await oauth.parseAuthRequest(req);
@@ -66,12 +100,9 @@ const defaultHandler = {
         const consent = await oauth.beginConsent(request);
         const who = esc((client && client.clientName) || 'An app');
         return page('Connect to StallFlow',
-          '<h1>' + who + ' wants to use StallFlow for artwork</h1>' +
-          '<p>If you allow it, it can:</p><ul>' +
-          '<li>read the shop\'s name, colours, label look and order page links</li>' +
-          '<li>read the products that are on sale, with prices and stock</li>' +
-          '<li>save one short design note for the owner</li></ul>' +
-          '<p>It cannot see cost prices, money, orders or customers, and cannot change stock or prices.</p>' +
+          '<h1>' + who + ' ' + esc(pf.wants) + '</h1>' +
+          '<p>If you allow it, it can:</p><ul>' + pf.can.map((c) => '<li>' + esc(c) + '</li>').join('') + '</ul>' +
+          '<p>' + esc(pf.cannot) + '</p>' +
           '<p class="small">Next you sign in with Google. Only accounts StallFlow has allowed get in.</p>' +
           '<form method="post" action="/authorize"><input type="hidden" name="handle" value="' + esc(consent.handle) + '">' +
           '<button class="go" name="decision" value="approve">Allow and sign in with Google</button>' +
@@ -116,7 +147,7 @@ const defaultHandler = {
           (c.email_verified === true || c.email_verified === 'true') && Number(c.exp) * 1000 > Date.now();
         if (!good || !allowed(env, c.email)) {
           return page('Not allowed', '<h1>That Google account is not allowed</h1>' +
-            '<p>Only the StallFlow administrator can connect ChatGPT to this shop. Close this window and sign in with the right account.</p>', headers, 403);
+            '<p>Only the StallFlow administrator can connect ' + esc(pf.app) + ' to this shop. Close this window and sign in with the right account.</p>', headers, 403);
         }
         const email = String(c.email).toLowerCase();
         const { redirectTo } = await oauth.completeAuthorization({
@@ -128,13 +159,14 @@ const defaultHandler = {
       }
 
       if (url.pathname === '/' || url.pathname === '') {
-        return page('StallFlow for ChatGPT', '<h1>StallFlow design connector</h1><p>Add <b>' + esc(url.origin) + '/mcp</b> in ChatGPT as a custom app.</p>');
+        return page(pf.title, '<h1>' + esc(pf.name) + '</h1><p>Add <b>' + esc(url.origin) + '/mcp</b> in ' + esc(pf.app) +
+          ' as a custom ' + (pf.app === 'Claude' ? 'connector' : 'app') + '.</p>');
       }
       return new Response('Not found', { status: 404 });
     } catch (e) {
       if (e instanceof AuthorizationError) {
         if (e.redirectTo) return Response.redirect(e.redirectTo, 302);
-        return page('Sign-in stopped', '<h1>That sign-in has expired</h1><p>Go back to ChatGPT and connect again.</p>', null, 400);
+        return page('Sign-in stopped', '<h1>That sign-in has expired</h1><p>Go back to ' + esc(pf.app) + ' and connect again.</p>', null, 400);
       }
       throw e;
     }
@@ -154,7 +186,7 @@ const mcpHandler = {
     if (body.length > MAX_BODY) return Response.json({ error: 'too large' }, { status: 413 });
     let up;
     try {
-      up = await fetch(env.STALL_API + '?design=' + encodeURIComponent(env.STALL_KEY), {
+      up = await fetch(env.STALL_API + '?' + profileOf(env).param + '=' + encodeURIComponent(env.STALL_KEY), {
         method: 'POST', headers: { 'content-type': 'text/plain' }, body, redirect: 'follow'
       });
     } catch (e) { return Response.json({ error: 'could not reach the stall' }, { status: 502 }); }
@@ -169,8 +201,8 @@ const mcpHandler = {
 
 /* ---- the provider: built once per address, since the resource must name its own URL ---- */
 
-let provider = null, origin = '';
-const build = (o) => new OAuthProvider({
+let provider = null, origin = '', built = '';
+const build = (o, pf) => new OAuthProvider({
   apiRoute: '/mcp',
   apiHandler: mcpHandler,
   defaultHandler,
@@ -178,20 +210,20 @@ const build = (o) => new OAuthProvider({
   tokenEndpoint: '/token',
   clientRegistrationEndpoint: '/register',
   clientIdMetadataDocumentEnabled: true,
-  scopesSupported: ['design'],
-  requiredScopes: ['design'],
-  resourceMetadata: { resource: o + '/mcp', authorization_servers: [o], resource_name: 'StallFlow design connector' },
+  scopesSupported: [pf.scope],
+  ...(pf.requireScope ? { requiredScopes: [pf.scope] } : {}),
+  resourceMetadata: { resource: o + '/mcp', authorization_servers: [o], resource_name: pf.name },
   accessTokenTTL: 3600,
-  refreshTokenTTL: 60 * 60 * 24 * 30
+  ...pf.refresh
 });
 
 export default {
   async fetch(req, env, ctx) {
-    const o = new URL(req.url).origin;
-    if (!provider || origin !== o) { provider = build(o); origin = o; }
+    const o = new URL(req.url).origin, pf = profileOf(env);
+    if (!provider || origin !== o || built !== pf.param) { provider = build(o, pf); origin = o; built = pf.param; }
     return provider.fetch(req, env, ctx);
   }
 };
 
 // For tests only.
-export { defaultHandler, mcpHandler, claims, allowed };
+export { defaultHandler, mcpHandler, claims, allowed, PROFILES, profileOf };
