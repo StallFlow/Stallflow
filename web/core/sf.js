@@ -1056,6 +1056,7 @@ window.SF = (function () {
         return '<button class="ghost block" style="margin-bottom:8px;text-align:left" ' +
           'onclick="SF.closeSheet();SF.go(\'' + sc.id + '\')">' + esc(sc.title) + '</button>';
       }).join('') +
+      supportButton() +
       '<div class="hr"></div>' +
       '<div class="row">' +
         '<button class="ghost" onclick="SF.toggleTheme()">Light / dark</button>' +
@@ -1068,6 +1069,43 @@ window.SF = (function () {
         esc((S.boot && S.boot.version) || '') +
         ' · signed in as ' + (S.user ? esc(S.user) + ' (' + esc(S.role) + ')' : esc(S.role)) +
         '</div>');
+  }
+
+  /* ------------------------------------------------------------------
+     Get help: opens WhatsApp to the person who looks after this app,
+     with a short message already typed. The number comes from config.js
+     (stalls/platform.json, or the stall's own stall.json), set when the site
+     is built; no number, no button. The message names only the stall, the
+     screen, the role and the app version: never a customer, a sale or an email.
+     ------------------------------------------------------------------ */
+  function supportNumber() {
+    return String(CFG.supportWhatsApp || '').replace(/\D/g, '');
+  }
+  function supportName() {
+    return String(CFG.supportName || '').trim();
+  }
+  function supportButton() {
+    if (!supportNumber()) return '';
+    var who = supportName();
+    return '<div class="hr"></div>' +
+      '<button class="block" id="supportbtn" onclick="SF.getHelp()">' +
+        (who ? 'WhatsApp ' + esc(who) + ' for help' : 'Get help on WhatsApp') + '</button>' +
+      '<div class="muted small" style="margin-top:6px">Opens WhatsApp with a message ready. ' +
+        'Add what you need before you send it.</div>';
+  }
+  function getHelp() {
+    var n = supportNumber();
+    if (!n) return;
+    var who = supportName();
+    var stall = (S.boot && S.boot.profile && S.boot.profile.name) || 'the stall';
+    var from = S.view === 'report' ? S.from : S.view;
+    var sc = screens[from] || allScreens().filter(function (x) { return x.id === from; })[0];
+    var text = 'Hi' + (who ? ' ' + who : '') + ', I need help with the ' + stall + ' app.\n\n' +
+      'What I need: \n\n' +
+      '(Screen: ' + ((sc && sc.title) || from || 'Till') + ' · ' + (S.role || '') +
+      ' · app ' + (CFG.build || 'dev') + ')';
+    closeSheet();
+    window.open('https://wa.me/' + n + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
   }
 
   function toggleTheme() {
@@ -1405,7 +1443,7 @@ window.SF = (function () {
     // helpers
     el: el, esc: esc, money: money, moneyShort: moneyShort, qty: qty, countOf: countOf,
     clock: clock, uid: uid, find: find, sellingAt: sellingAt, toast: toast, can: can, units: UNITS,
-    openSheet: openSheet, closeSheet: closeSheet, openMore: openMore, collectOn: collectOn,
+    openSheet: openSheet, closeSheet: closeSheet, openMore: openMore, getHelp: getHelp, supportButton: supportButton, collectOn: collectOn,
     install: install, dismissInstall: dismissInstall, applyUpdate: applyUpdate,
     checkUpdate: checkUpdate, repairUpdate: repairUpdate
   };

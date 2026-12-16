@@ -1,5 +1,8 @@
 {
   "_note": "Shared by every stall. mapsKey is a Google Maps browser key: it is visible in the page by design, so it must be restricted to https://stallflow.github.io/* and to the Maps JavaScript API and Places API (New). Leave it blank to turn place suggestions off.",
   "mapsKey": "AIzaSyDBZCYQHltNHmHr8mqM_t5iOFoZIWgeufw",
-  "mapsRegion": "za"
+  "mapsRegion": "za",
+  "_supportNote": "Get help on WhatsApp (More, and Report a problem): supportWhatsApp is the number the button opens, in any form (082 123 4567 or +27 82 123 4567); it is visible in the page, like mapsKey. Blank hides the button. A stall's own stall.json can set its own supportWhatsApp and supportName.",
+  "supportWhatsApp": "",
+  "supportName": "Jacques"
 }
