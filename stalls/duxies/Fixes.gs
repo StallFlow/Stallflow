@@ -153,6 +153,46 @@ function sfDataFixes() {
       });
       return removed;
     }
+  }, {
+    id: 'apricot-chunky-250-own-id',
+    what: 'Apricot Chunky 250 ml moved off the id it shared with 3 Fruit Marmalade 250 ml',
+    // Adding the missing jar sizes counted rows to make ids, so Apricot Chunky 250 ml was given
+    // P12, which 3 Fruit Marmalade 250 ml already has (and Tomato Chilli 125 ml got P00). The
+    // stock lines stay with the marmalade, which had P12 first: count both jars after this.
+    // Both costing records are worked out again, since the second one overwrote the first.
+    run: function () {
+      var sharing = SF.rows('products').filter(function (r) { return String(r.ProductId) === 'P12'; });
+      if (sharing.length < 2) return false;
+      var apr = sharing.filter(function (r) {
+        return /^apricot chunky$/i.test(String(r.Name).trim()) && String(r.Variant) === '250 ml';
+      })[0];
+      if (!apr) return false;
+      var id = SF.nextProductId();
+      SF.setCell('products', apr._row, 'ProductId', id);
+      if (typeof sfCostProduct === 'function') {
+        sfCostProduct(id, ['Apricot Chunky', '250 ml', 'Jams', 'stocked', SF.num(apr.Price), null, 'M']);
+        var mar = SF.rows('products').filter(function (r) { return String(r.ProductId) === 'P12'; })[0];
+        if (mar) sfCostProduct('P12', [String(mar.Name), String(mar.Variant), String(mar.Category), 'stocked', SF.num(mar.Price), null, 'M']);
+      }
+      SF.audit({ role: 'system' }, 'datafix', 'P12', 'Apricot Chunky 250 ml given its own id ' + id, 'ok');
+      return true;
+    }
+  }, {
+    id: 'direct-buyers-off-order-page',
+    what: 'Pre-orders switched off for the three regular buyers kept as markets (M11, M12, M13)',
+    // These three are people Marian sells to directly, kept as undated markets. Undated, they
+    // were listed on the public order page for anyone to pick, with a buyer's first name on show.
+    // They stay on the till. Switch one back on under Numbers › All markets › Edit if wanted.
+    run: function () {
+      var n = 0;
+      SF.rows('markets').forEach(function (m) {
+        if (['M11', 'M12', 'M13'].indexOf(String(m.MarketId)) === -1) return;
+        if (String(m.Date || '') !== '' || String(m.Orders || '') !== '') return;
+        SF.setCell('markets', m._row, 'Orders', 'off');
+        n++;
+      });
+      return n > 0;
+    }
   }];
 }
 

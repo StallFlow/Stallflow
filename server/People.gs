@@ -112,7 +112,7 @@ SF.recentAuthProblems = function () {
 
 SF.action('signInGoogle', null, 'read', function (p) {
   if (!SF.googleOn()) return { ok: false, message: 'Google sign-in is not switched on yet.' };
-  var device = String(p.device || '').slice(0, 60) || 'unknown';
+  var device = SF.cleanDevice(p.device);
   var who = SF.verifyGoogle(String(p.credential || ''));
   if (!who) {
     // Google's check failed (an old or wrong token): note it, without the token.

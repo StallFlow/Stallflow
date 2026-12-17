@@ -237,11 +237,13 @@ function sfCostProduct(productId, row) {
  * she always makes, at her usual prices. She can change them on Stock.
  */
 function sfNewPot(name) {
+  // Ids come from SF.nextProductId (one past the highest, never one in use). Counting rows
+  // gave ids already taken (and P00 after P99), so two products shared one id and its stock.
   var n = SF.rows('products').length;
   ['L', 'M', 'S'].forEach(function (size) {
     n++;
     SF.append('products', {
-      ProductId: 'P' + ('00' + n).slice(-2), Name: name, Variant: STOCKTAKE.sizes[size],
+      ProductId: SF.nextProductId(), Name: name, Variant: STOCKTAKE.sizes[size],
       Type: 'stocked', Category: sfJamCategory(name),
       Unit: 'each', Price: STOCKTAKE.price[size], Capacity: 0, Options: '[]', Active: 'Yes', Sort: n * 10
     });
@@ -285,7 +287,7 @@ function sfAddJamSizes() {
   var top = SF.rows('products').reduce(function (m, p) { return Math.max(m, SF.num(p.Sort)); }, 0);
   missing.forEach(function (m, i) {
     n++;
-    var id = 'P' + ('00' + n).slice(-2), price = sfJamPrice(m.name, m.size);
+    var id = SF.nextProductId(), price = sfJamPrice(m.name, m.size);
     SF.append('products', {
       ProductId: id, Name: m.name, Variant: STOCKTAKE.sizes[m.size], Type: 'stocked',
       Category: sfJamCategory(m.name), Unit: 'each', Price: price, Capacity: 0, Options: '[]',

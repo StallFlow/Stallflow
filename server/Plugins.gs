@@ -307,7 +307,7 @@ function onOpen() {
     .addSeparator()
     .addItem('Health check', 'sfHealth')
     .addItem('Check Google sign-in', 'sfCheckGoogle')
-    .addItem('Connect problem reports to Claude…', 'sfConnectReports')
+    .addItem('Connect problem reports…', 'sfConnectReports')
     .addItem('Delete past customers\' details', 'sfPurge')
     .addItem('Export orders', 'sfExport')
     .addItem('Back up now', 'sfBackup')
@@ -373,7 +373,7 @@ function sfHealth() {
     'Market type: ' + h.preset + '\n' +
     'Sign-in: ' + (h.google ? 'Google' : h.locked ? 'PINs' :
                    'OFF — anyone with the link is an owner') + '\n' +
-    'Problem reports: ' + (h.reports ? 'go to Claude' :
+    'Problem reports: ' + (h.reports ? 'sent for a fix' :
                            'kept in the Issues tab only (StallFlow › Connect problem reports)') + '\n\n' +
     'Plugins:\n• ' + h.plugins.map(function (p) {
       return p.name + ' ' + p.version + (p.on ? '' : ' (off)'); }).join('\n• ') + '\n\n' +
@@ -386,7 +386,7 @@ function sfHealth() {
  */
 function sfConnectReports() {
   var ui = SpreadsheetApp.getUi();
-  var res = ui.prompt('Connect problem reports to Claude',
+  var res = ui.prompt('Connect problem reports',
     (SF.reportsConnected() ? 'Reports are already connected. Paste a new token to replace it.\n\n' : '') +
     'On github.com: your picture › Settings › Developer settings › Fine-grained tokens › ' +
     'Generate new token.\n' +

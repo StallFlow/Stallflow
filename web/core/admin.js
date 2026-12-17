@@ -880,7 +880,7 @@
   });
 
   /* ==================================================================
-     REPORT A PROBLEM — goes to the Issues tab and to Claude
+     REPORT A PROBLEM — goes to the Issues tab and, once connected, for a fix
      ================================================================== */
 
   SF.screen({
@@ -889,8 +889,8 @@
       var failed = SF.outbox.failed().length;
       return '<div class="wrap"><div class="card"><h2>Report a problem</h2>' +
         '<div class="sub">Something wrong, confusing or missing? Say what you were doing and ' +
-          'what happened. It is saved in the sheet and sent to Claude, who looks into it and ' +
-          'suggests a fix. Nothing changes in the live till until Jacques approves it.</div>' +
+          'what happened. It is saved and looked into, and a fix is suggested. ' +
+          'Nothing changes in the live till until Jacques approves it.</div>' +
         '<div class="field"><label for="rmsg">What went wrong?</label>' +
           '<textarea id="rmsg" rows="6" maxlength="1000" ' +
             'placeholder="I tapped Take payment and it stayed on the same screen…"></textarea></div>' +
@@ -1691,9 +1691,9 @@
               figure('Market type', esc(h.preset), (h.plugins.filter(function (p) {
                 return p.on; }).length) + ' plugins on') +
               figure('Place search', window.SFP && SFP.on() ? 'Google' : 'Off',
-                     window.SFP && SFP.on() ? 'suggests as you type' : 'stalls/platform.json mapsKey') +
-              figure('Problem reports', h.reports ? 'To Claude' : 'Sheet only',
-                     h.reports ? 'via GitHub' : 'StallFlow › Connect problem reports') +
+                     window.SFP && SFP.on() ? 'suggests as you type' : 'not set up') +
+              figure('Problem reports', h.reports ? 'Sent for a fix' : 'Saved only',
+                     h.reports ? 'and kept in the sheet' : 'StallFlow › Connect problem reports') +
             '</div>' +
             (h.schema.at !== h.schema.expected
               ? '<div class="notice warn" style="border-radius:10px;margin-bottom:12px">' +

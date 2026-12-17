@@ -459,6 +459,20 @@ SF.preordersOpen = function () {
 };
 
 SF.MAX_OPEN_PER_PHONE = 2;
+/**
+ * At most this many new pre-orders an hour across the whole stall. Each one reserves stock, and
+ * a new phone number is all it takes to place one, so without a ceiling a script could reserve
+ * every jar. Far above a real stall's busiest hour; the owner can release unpaid orders.
+ */
+SF.MAX_PUBLIC_ORDERS_PER_HOUR = 40;
+SF.publicOrderAllowed = function () {
+  var hour = Utilities.formatDate(new Date(), SF.TZ, 'yyyyMMddHH');
+  var cur = String(SF.get('publicOrderHour', '')).split(':');
+  var n = cur[0] === hour ? Number(cur[1]) || 0 : 0;
+  if (n >= SF.MAX_PUBLIC_ORDERS_PER_HOUR) return false;
+  SF.set('publicOrderHour', hour + ':' + (n + 1));
+  return true;
+};
 
 /* -------------------------------------------------------------------------
    Every market has its own order page: …/<slug>/?m=<MarketId>. Orders between
@@ -501,6 +515,7 @@ SF.takesOrders = function (m) {
   if (!m || !SF.preordersOn()) return false;
   if (m.id === SF.HOME) return SF.homeOrdersOn();
   if (String(m.status).toLowerCase() === 'cancelled') return false;
+  if (m.status === 'cashed up') return false;             // SF.CASHED: cashing up closed it
   if (m.archived || m.orders === false) return false;   // archived, or pre-orders off for this one
   return !(m.date && m.date < SF.today());
 };
@@ -778,6 +793,10 @@ SF.action('placeOrder', null, 'write', function (p, ctx) {
 
   var built = SF.buildLines(p.lines, ctx, { max: SF.num(SF.get('maxPerLine', 12)) || 12, market: market });
   if (!built.ok) return built;
+  if (!SF.publicOrderAllowed()) {
+    return { ok: false, message: 'The stall has had a lot of orders in the last hour. ' +
+                                 'Please try again a little later, or message the stall.' };
+  }
 
   var delivery = null;
   if (p.delivery) {
@@ -1842,7 +1861,7 @@ SF.connectGithub = function (token) {
   }
   if (code !== 200) return { ok: false, message: 'GitHub answered ' + code + '. Try again in a minute.' };
   props.setProperty('GITHUB_TOKEN', token);
-  return { ok: true, message: 'Connected. Problems reported from the app now go to ' + repo + ', where Claude picks them up.' };
+  return { ok: true, message: 'Connected. Problems reported from the app now go to ' + repo + ' as well as the Issues tab.' };
 };
 
 SF.openGithubIssue = function (title, body) {

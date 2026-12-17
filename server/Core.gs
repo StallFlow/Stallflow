@@ -245,7 +245,7 @@ SF.signIn = function (p) {
     return { ok: false, message: 'This stall uses Google sign-in now. Refresh the page.' };
   }
   var pin = String(p.pin || '').replace(/\D/g, '');
-  var device = String(p.device || '').slice(0, 60) || 'unknown';
+  var device = SF.cleanDevice(p.device);
   var pins = SF.json(SF.get('pins', '{}'), {});
 
   if (!Object.keys(pins).length) {
@@ -269,7 +269,13 @@ SF.signIn = function (p) {
  * role|device|expiry|email|signature for a Google one. The role inside a
  * Google token is only a hint; SF.dispatch looks the person up again.
  */
+/** A device name for a token: no '|', which separates the token's parts (it could move the expiry). */
+SF.cleanDevice = function (v) {
+  return String(v || '').replace(/[|\r\n]/g, ' ').slice(0, 60) || 'unknown';
+};
+
 SF.mintToken = function (role, device, user) {
+  device = SF.cleanDevice(device);
   var body = role + '|' + device + '|' + (Date.now() + 1000 * 60 * 60 * 24 * 30) +
              (user ? '|' + user : '');
   return body + '|' + SF.hash(body);
