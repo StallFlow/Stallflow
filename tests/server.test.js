@@ -888,8 +888,10 @@ test('the live Caroline test market: its test pre-order cancelled, the last real
   SF.setPin('owner', '4321');
   const tok = SF.dispatch('signIn', { pin: '4321', device: 'd' }).data.token;
   SF.set('preordersOpen', 'yes');
+  SF.setCell('markets', SF.marketRow('M04')._row, 'Status', 'planned');   // the order came in before it was cashed up
   const o = order(SF, { market: 'M04' });
   assert.ok(o.ok, JSON.stringify(o));
+  SF.setCell('markets', SF.marketRow('M04')._row, 'Status', 'cashed up');
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'stalls', 'duxies', 'Fixes.gs'), 'utf8'), ctx);
   const fix = vm.runInContext('sfDataFixes()', ctx).filter((f) => f.id === 'caroline-test-market-deleted')[0];
   assert.strictEqual(fix.run(), false, 'not while a pre-order is still open against it');
@@ -2107,6 +2109,80 @@ test('schema 13 adds the Contents heading to Products', () => {
   assert.ok(done.some((d) => /^13:/.test(d)), done.join(' | '));
   assert.strictEqual(sheets.Products.rows[0][11], 'Contents');
   assert.strictEqual(SF.SCHEMA, 13);
+});
+
+/* ---------- December 2026 audit ---------- */
+
+test('new jar sizes take free ids, even with gaps and past P99, so no two products share one', () => {
+  const { SF, ctx } = jamStall();
+  // Like the live sheet: the ids run past P99 and the rows do not count up neatly.
+  for (let i = 2; i <= 110; i++) {
+    SF.append('products', { ProductId: 'P' + (i < 10 ? '0' + i : i), Name: 'Thing ' + i, Variant: 'each',
+      Type: 'stocked', Category: 'Other', Unit: 'each', Price: 10, Active: 'No', Sort: i });
+  }
+  ctx.sfAddJamSizes();
+  ctx.sfNewPot('Brand New Jam');
+  const ids = SF.rows('products').map((r) => String(r.ProductId));
+  assert.strictEqual(new Set(ids).size, ids.length, 'no id is used twice');
+  assert.ok(ids.indexOf('P00') === -1, 'no P00');
+});
+
+test('a cashed-up market takes no pre-orders, even with a date still ahead', () => {
+  const { SF } = shop(day(30));
+  assert.strictEqual(order(SF).ok, true);
+  SF.setCell('markets', SF.marketRow('M01')._row, 'Status', 'cashed up');
+  const r = order(SF, { phone: '083 111 2222' });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.code, 'closed');
+});
+
+test('at most 40 new pre-orders an hour across the stall, so a script cannot reserve every jar', () => {
+  const { SF } = shop(day(3));
+  SF.move('P01', 500, 'adjust', 'plenty');
+  for (let i = 0; i < SF.MAX_PUBLIC_ORDERS_PER_HOUR; i++) {
+    assert.strictEqual(order(SF, { phone: '083 000 ' + String(1000 + i) }).ok, true, 'order ' + i);
+  }
+  const over = order(SF, { phone: '084 555 0000' });
+  assert.strictEqual(over.ok, false);
+  assert.ok(/a lot of orders/.test(over.message));
+});
+
+test('a device name with | cannot stretch a sign-in token past 30 days', () => {
+  const { SF } = load(TOKENS);
+  SF.setPin('owner', '4321');
+  const r = SF.dispatch('signIn', { pin: '4321', device: 'x|99999999999999' }).data;
+  const who = SF.readToken(r.token);
+  assert.ok(who, 'the token still works');
+  assert.ok(Number(r.token.split('|')[2]) < Date.now() + 31 * 864e5, 'expiry stays 30 days');
+});
+
+test('the audit fixes: Apricot Chunky 250 ml gets its own id, and the direct buyers leave the order page', () => {
+  const env = shop(day(3));
+  const { SF, ctx } = env;
+  const st = vm.createContext(Object.assign({}, { SF, SpreadsheetApp: {} }));
+  ['Costing.gs', 'Stocktake.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'stalls', 'duxies', f), 'utf8'), st));
+  SF.append('products', { ProductId: 'P12', Name: '3 Fruit Marmalade', Variant: '250 ml', Type: 'stocked', Category: 'Marmalades', Unit: 'each', Price: 60, Active: 'Yes', Sort: 12 });
+  SF.move('P12', 1, 'adjust', 'count');
+  SF.append('products', { ProductId: 'P12', Name: 'Apricot Chunky', Variant: '250 ml', Type: 'stocked', Category: 'Jams', Unit: 'each', Price: 60, Active: 'Yes', Sort: 120 });
+  ['M11', 'M12', 'M13'].forEach((id) => SF.append('markets', { MarketId: id, Name: 'Buyer ' + id, Date: '', Status: 'planned' }));
+  SF.set('preordersOpen', 'yes');
+  const before = SF.orderableMarkets().map((m) => m.id);
+  assert.ok(before.indexOf('M11') !== -1, 'undated markets were on the order page');
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'stalls', 'duxies', 'Fixes.gs'), 'utf8'), ctx);
+  ctx.sfCostProduct = st.sfCostProduct;
+  const ran = SF.runDataFixes();
+  assert.ok(ran.some((w) => /Apricot Chunky 250 ml/.test(w)), ran.join(' | '));
+  assert.ok(ran.some((w) => /M11, M12, M13/.test(w)), ran.join(' | '));
+  const ps = SF.products({ all: true });
+  const apr = ps.find((p) => p.name === 'Apricot Chunky');
+  assert.notStrictEqual(apr.id, 'P12');
+  assert.strictEqual(apr.onHand, 0, 'the stock stays with the marmalade');
+  assert.strictEqual(ps.find((p) => p.id === 'P12').name, '3 Fruit Marmalade');
+  assert.strictEqual(ps.find((p) => p.id === 'P12').onHand, 1);
+  const after = SF.orderableMarkets().map((m) => m.id);
+  ['M11', 'M12', 'M13'].forEach((id) => assert.ok(after.indexOf(id) === -1, id + ' is off the order page'));
+  assert.ok(SF.sellableMarkets().some((m) => m.id === 'M11'), 'and still on the till');
+  assert.strictEqual(SF.runDataFixes().length, 0, 'each runs once');
 });
 
 console.log(failures ? '\n' + failures + ' failed' : '\nall passed');
