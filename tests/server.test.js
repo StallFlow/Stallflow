@@ -2194,5 +2194,25 @@ test('the audit fixes: Apricot Chunky 250 ml gets its own id, and the direct buy
   assert.strictEqual(SF.runDataFixes().length, 0, 'each runs once');
 });
 
+test('the old problem reports I001 and I002 are closed, and only while they read as they did', () => {
+  const env = shop(day(3));
+  const { SF, ctx } = env;
+  SF.append('issues', { IssueId: 'I001', When: new Date(), Reporter: 'x', Role: 'owner', Screen: 'till',
+    Message: 'Resin lizard is reading Apricot jam when processing the sale', Context: '{}', Status: 'saved (not connected to GitHub yet)', Link: '' });
+  SF.append('issues', { IssueId: 'I002', When: new Date(), Reporter: 'x', Role: 'owner', Screen: 'numbers',
+    Message: 'Testing issue', Context: '{}', Status: 'saved (not connected to GitHub yet)', Link: '' });
+  SF.append('issues', { IssueId: 'I003', When: new Date(), Reporter: 'x', Role: 'owner', Screen: 'till',
+    Message: 'Something real', Context: '{}', Status: 'saved', Link: '' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'stalls', 'duxies', 'Fixes.gs'), 'utf8'), ctx);
+  const ran = SF.runDataFixes();
+  assert.ok(ran.some((w) => /I001/.test(w)), ran.join(' | '));
+  const st = {};
+  SF.rows('issues').forEach((r) => { st[r.IssueId] = String(r.Status); });
+  assert.ok(/^closed: fixed/.test(st.I001), st.I001);
+  assert.ok(/^closed: test/.test(st.I002), st.I002);
+  assert.strictEqual(st.I003, 'saved', 'a newer report is left alone');
+  assert.strictEqual(SF.rows('issues').length, 3, 'nothing is deleted');
+});
+
 console.log(failures ? '\n' + failures + ' failed' : '\nall passed');
 process.exit(failures ? 1 : 0);

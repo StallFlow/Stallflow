@@ -178,6 +178,27 @@ function sfDataFixes() {
       return true;
     }
   }, {
+    id: 'close-old-reports-i001-i002',
+    what: 'Closed two old problem reports: I001 (lizard sold as Apricot Jam, fixed) and I002 (a test)',
+    // I001: the lizard ornament shared Apricot Jam's id; it got its own id and its sales were put
+    // right in November (fixes lizard-own-id and lizard-sales), and it is switched off now.
+    // I002 was a test of the Report a problem screen. Only a report still exactly as it was
+    // saved, with the same words, is closed; the report itself is kept.
+    run: function () {
+      var close = {
+        I001: { says: /^resin lizard is reading apricot jam/i, why: 'closed: fixed (lizard has its own id; sales corrected)' },
+        I002: { says: /^testing issue$/i, why: 'closed: test report' }
+      };
+      var n = 0;
+      SF.rows('issues').forEach(function (r) {
+        var c = close[String(r.IssueId)];
+        if (!c || !/^saved/.test(String(r.Status)) || !c.says.test(String(r.Message).trim())) return;
+        SF.setCell('issues', r._row, 'Status', c.why);
+        n++;
+      });
+      return n > 0;
+    }
+  }, {
     id: 'direct-buyers-off-order-page',
     what: 'Pre-orders switched off for the three regular buyers kept as markets (M11, M12, M13)',
     // These three are people Marian sells to directly, kept as undated markets. Undated, they

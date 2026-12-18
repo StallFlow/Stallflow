@@ -2317,6 +2317,9 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     await env.ctx.route('https://accounts.google.com/o/oauth2/**', (r) => { went = r.request().url(); r.fulfill({ status: 200, contentType: 'text/html', body: 'google' }); });
     await page.click('#gsi button:has-text("Sign in with Google")');
     await page.waitForFunction(() => document.body.textContent === 'google');
+    // The "started" report lands before the phone leaves, so Health shows a phone that went to
+    // Google's page and never came back (for example Google refusing the redirect address).
+    assert.ok(authLog(env).some((l) => /^redirect started/.test(l)), authLog(env).join(' | '));
     const u = new URL(went);
     assert.strictEqual(u.searchParams.get('response_type'), 'id_token');
     assert.strictEqual(u.searchParams.get('client_id'), 'x.apps.googleusercontent.com');
