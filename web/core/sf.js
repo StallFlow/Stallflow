@@ -613,11 +613,16 @@ window.SF = (function () {
     var rnd = function () { return Math.random().toString(36).slice(2) + Date.now().toString(36); };
     var state = rnd(), nonce = rnd();
     LS.set('sf.gredirect', { state: state, at: Date.now() });
-    reportAuthError('redirect', 'started');
-    location.href = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=' + encodeURIComponent(cfg.clientId) +
+    var url = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=' + encodeURIComponent(cfg.clientId) +
       '&redirect_uri=' + encodeURIComponent(location.origin + location.pathname) +
       '&response_type=id_token&scope=openid%20email&prompt=select_account' +
       '&state=' + encodeURIComponent(state) + '&nonce=' + encodeURIComponent(nonce);
+    // Leaving the page cancels a request still on its way, so "started" never reached Health and
+    // a phone stuck on Google's own error page (redirect_uri_mismatch) left no trace. Give the
+    // report a moment to land, but never hold the phone up for more than 1.5 s.
+    var gone = false, go = function () { if (gone) return; gone = true; location.href = url; };
+    reportAuthError('redirect', 'started').then(go, go);
+    setTimeout(go, 1500);
   }
 
   /** Back from Google's page? Take the token out of the address and sign in with it. */
@@ -1183,12 +1188,15 @@ window.SF = (function () {
       : /Safari/i.test(ua) ? (/iPhone|iPad/i.test(ua) ? 'safari-ios' : 'safari') : 'other';
     return f + (mm ? '-app' : '');
   }
+  /** Best effort, and never throws. Returns a promise that settles when the report is sent (or failed). */
   function reportAuthError(stage, code) {
     var key = stage + '|' + code;
-    if (authSeen[key]) return;
+    if (authSeen[key]) return Promise.resolve();
     authSeen[key] = 1;
-    try { get('authError', { stage: stage, code: code, browser: browserFamily(), device: device() }).catch(function () {}); }
-    catch (e) { /* reporting is best effort */ }
+    try {
+      return get('authError', { stage: stage, code: code, browser: browserFamily(), device: device() })
+        .catch(function () {});
+    } catch (e) { return Promise.resolve(); /* reporting is best effort */ }
   }
 
   /** Forget the old Google request completely, so the next one starts clean. */
