@@ -1,0 +1,24 @@
+# Build team lessons
+
+The Build agents (builder, security-reviewer, qa-tester, docs-ops) learn from this file so each change goes a little faster and cleaner than the last.
+
+## How it works
+1. **Before a job:** read "Rules we learned" and the last 10 lessons below. Use any that fit.
+2. **After a job:** add one line at the top of "Lessons" in the same pull request, in the form shown there.
+3. **Every Friday:** the owner's weekly review reads this file, works out the speed numbers and may suggest a change to an agent's instructions. Agent files only change through a pull request a person merges.
+
+This repo is public. Write only about code, tests and process. Never a customer, client, price, person's contact detail, token, key or password.
+
+## Speed numbers (worked out each Friday)
+- Hours from an app problem report to a fix pull request ready.
+- Pull requests merged without a second round of fixes.
+- Checks under "Before pushing" that failed the first time.
+
+## Rules we learned
+Lessons that became changes to an agent file. None yet.
+
+## Lessons
+Newest at the top. One line per job:
+
+`date · agent · job in a few words · minutes · result (merged first time, needed fixes, or open) · Went wrong: … · Worked: … · Tip: …`
+
