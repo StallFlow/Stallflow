@@ -20,3 +20,9 @@ Before you say you are done:
 - Report in plain words: what was wrong or asked for, what changed, how to check it on a phone.
 
 A person always reads and merges the pull request. You never merge.
+
+## Learn and get faster
+- Before you start, read "Rules we learned" and the last 10 lessons in docs/lessons.md, and use any that fit.
+- When you finish, write one lesson line in the form shown there: minutes taken, what went wrong, what worked and one tip. Add your line in the same branch as your change, before you open the pull request.
+- Code and process only. No customer, client, price, contact detail or secret: this repo is public.
+- Never change your own instructions. Put the idea in your tip; a person decides.
