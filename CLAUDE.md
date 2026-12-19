@@ -291,3 +291,4 @@ Then serve `_site/` and open `/<slug>/app/` in a browser.
 (features and fixes on a branch), `security-reviewer` and `qa-tester` (check a
 change before merge; they read and run, never edit) and `docs-ops` (keeps
 `docs/` true). None of them merges: a person reads and merges every change.
+Every agent reads `docs/business-brief.md` first: the current goal, priorities and rules.

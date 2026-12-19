@@ -11,4 +11,5 @@ own Google Sheet.
 - [Where things stand](docs/status.md)
 - [Adding a new stall](docs/new-stall.md)
 - [Support guide](docs/support.md)
+- [Business brief for the dev agents](docs/business-brief.md)
 - [How the code is laid out](CLAUDE.md)
