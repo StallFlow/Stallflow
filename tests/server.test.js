@@ -2117,7 +2117,7 @@ test('schema 13 adds the Contents heading to Products', () => {
   const done = SF.migrate();
   assert.ok(done.some((d) => /^13:/.test(d)), done.join(' | '));
   assert.strictEqual(sheets.Products.rows[0][11], 'Contents');
-  assert.strictEqual(SF.SCHEMA, 13);
+  assert.ok(SF.SCHEMA >= 13);
 });
 
 /* ---------- December 2026 audit ---------- */
@@ -2212,6 +2212,79 @@ test('the old problem reports I001 and I002 are closed, and only while they read
   assert.ok(/^closed: test/.test(st.I002), st.I002);
   assert.strictEqual(st.I003, 'saved', 'a newer report is left alone');
   assert.strictEqual(SF.rows('issues').length, 3, 'nothing is deleted');
+});
+
+test('the specials box: its own consent, once per number, out of backups, and wiped when taken off', () => {
+  const { SF, ctx } = shop(day(3));
+  assert.ok(/Optional/.test(SF.dispatch('catalogue', {}).data.specialsText));
+  assert.strictEqual(order(SF).ok, true);
+  assert.strictEqual(SF.rows('specials').length, 0, 'not ticked, not kept');
+  order(SF, { phone: '083 111 2222', specials: true });
+  order(SF, { phone: '+27 83 111 2222', specials: true });
+  const list = SF.CORE_ACTIONS.specials.fn({}).people;
+  assert.strictEqual(list.length, 1, 'one number, one entry');
+  SF.backup({ role: 'owner' });
+  assert.ok(!('Specials' in ctx.__created[0].tabs) && 'Orders' in ctx.__created[0].tabs, 'the backup leaves the list out');
+  SF.purgeCustomers();
+  assert.strictEqual(SF.CORE_ACTIONS.specials.fn({}).people.length, 1, 'the order wipe leaves it');
+  assert.strictEqual(SF.CORE_ACTIONS.specials.capability, 'settings');
+  assert.strictEqual(SF.CORE_ACTIONS.removeFromSpecials.capability, 'settings');
+  assert.strictEqual(SF.CORE_ACTIONS.removeFromSpecials.fn({ id: list[0].id }).ok, true);
+  const r = SF.rows('specials')[0];
+  assert.deepStrictEqual([r.Name, r.Phone, r.Status], ['', '', 'removed']);
+  assert.ok(!/111 ?2222/.test(JSON.stringify(SF.rows('audit'))), 'never in the audit trail');
+  SF.set('specialsText', 'no');
+  order(SF, { phone: '083 111 3333', specials: true });
+  assert.strictEqual(SF.CORE_ACTIONS.specials.fn({}).people.length, 0, 'switched off, nothing is kept');
+});
+
+test('the till lists recent sales with no market day, and the key ignores line order', () => {
+  const { SF } = shop(day(3));
+  SF.append('markets', { MarketId: 'M20', Name: 'Regular buyer', Date: '', Status: 'planned' });
+  const sell = (marketId) => SF.CORE_ACTIONS.sell.fn({ marketId, paid: 'eft', lines: [{ id: 'P01', qty: 1 }] }, {});
+  sell('home'); sell('M20'); sell('M01');
+  const recent = SF.CORE_ACTIONS.till.fn({}).recent;
+  assert.strictEqual(recent.map((r) => r.marketId).join(), 'HOME,M20', 'a dated market is left out');
+  assert.strictEqual(recent[0].key, recent[1].key);
+  assert.strictEqual(SF.saleKey([{ id: 'B', units: 1 }, { id: 'A', units: 2 }]), SF.saleKey([{ id: 'A', units: 2 }, { id: 'B', units: 1 }]));
+  assert.ok(!('customer' in recent[0]));
+});
+
+test('back label words are kept per product name, for every size', () => {
+  const { SF } = shop(day(3));
+  const name = SF.products()[0].name, save = SF.CORE_ACTIONS.saveLabelFacts;
+  assert.strictEqual(save.capability, 'settings');
+  const base = { name, ingredients: 'Figs,  sugar', allergens: 'None', months: 12, maker: 'A street', origin: 'Product of South Africa' };
+  assert.strictEqual(save.fn(base, { role: 'owner' }).ok, true);
+  save.fn(Object.assign({}, base, { ingredients: '=Figs' }), { role: 'owner' });
+  assert.strictEqual(SF.rows('labelinfo').length, 1);
+  const f = SF.CORE_ACTIONS.labels.fn({}).facts;
+  assert.strictEqual(f.by[name.toLowerCase()].ingredients, '=Figs');
+  assert.strictEqual(f.by[name.toLowerCase()].months, 12);
+  assert.strictEqual(f.maker, 'A street');
+  assert.strictEqual(save.fn(Object.assign({}, base, { name: 'Nope' }), {}).ok, false);
+});
+
+test('the November tidy-up: past markets cashed up with no made-up count, M04 archived, I003 closed', () => {
+  const env = shop(day(3));
+  const { SF, ctx } = env;
+  SF.append('markets', { MarketId: 'M02', Name: 'Past', Date: '2025-11-08', Status: 'planned' });
+  SF.append('markets', { MarketId: 'M04', Name: 'Caroline', Date: '2027-11-01', Status: 'cashed up' });
+  SF.append('markets', { MarketId: 'M05', Name: 'Ahead', Date: day(5), Status: 'planned' });
+  SF.set('activeMarket', 'M04');
+  SF.move('P01', -1, 'sale', 'X', 'M04');      // what its cancelled test sale left behind
+  SF.append('issues', { IssueId: 'I003', When: new Date(), Message: 'Test this reaches Jacques', Status: 'sent' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'stalls', 'duxies', 'Fixes.gs'), 'utf8'), ctx);
+  SF.runDataFixes();
+  const by = {};
+  SF.markets().forEach((m) => { by[m.id] = m; });
+  assert.strictEqual(by.M02.status, SF.CASHED);
+  assert.strictEqual(by.M05.status, 'planned', 'a market still ahead stays open');
+  assert.strictEqual(by.M01.status !== SF.CASHED, true, 'and so does the next one');
+  assert.strictEqual(by.M04.archived, true);
+  assert.strictEqual(SF.activeMarket(), 'M02', 'the live market moved to the latest real one');
+  assert.strictEqual(String(SF.rows('issues')[0].Status), 'closed: test report');
+  assert.strictEqual(SF.CORE_ACTIONS.reopenMarket.fn({ id: 'M02' }, {}).ok, true, 'and it can be reopened');
 });
 
 console.log(failures ? '\n' + failures + ' failed' : '\nall passed');

@@ -255,6 +255,23 @@ go through `SF.once` so a retried request never runs twice.
   stocktakes, stock value, `adjustStock` and `addBatch`, and `saveProduct` cannot make or retype one.
   A package's price includes its box; its cost is the jars only (the box cost is not tracked). They are
   added by the stall's Fixes (`gift-boxes`, `sfAddPackages`), which finds jars by name and size, never by id.
+- **Specials list** (`specials` tab, Domain.gs section 3a, schema 14; More › Specials list, `settings`).
+  The order page's second tick box is a consent of its own: optional, never pre-ticked, off when the
+  `specialsText` setting is `no`. The list survives `purgeCustomers`; **Take off** blanks the name and
+  number. Never in a backup, the audit trail, a phone's cache or a connector. The stall sends each
+  message itself through WhatsApp.
+- **Back labels** (QR labels › Back; `SFL.backCanvas`, `labelinfo` tab, schema 14): ingredients,
+  allergens, storage and months are kept per product *name* (all sizes); `labelMaker` and `labelOrigin`
+  are the same for every product. Batch and made-on date are typed when printing and not kept. Never fill
+  in ingredients or allergens for a stall: the maker supplies them. Type under 1.6 mm is refused.
+- **Same sale twice?** The till's `recent` (`SF.recentDirect`, 45 days, no-date markets only) lets the
+  app ask before ringing up the same goods again under another direct buyer, or twice in a day in one
+  place (`SF.saleKey` and `cartKey` in screens.js must match). It only asks: it never refuses a sale, and
+  never asks at a market with a date.
+- **Link preview and product photos**: `build-site.sh` writes the stall's name, words and
+  `poster-header.jpg` into its order page (WhatsApp does not run scripts), and lists
+  `stalls/<slug>/photos/*.jpg` in config.js. Name a photo after the product, small letters and dashes:
+  `fig-352-ml.jpg` for one size or `fig.jpg` for all. Real photos of the stall's own products only.
 - **Uncooked stock** (the `Pantry` tab) is a plain count list, not a ledger:
   nothing is sold from it, so `savePantry` overwrites the amount.
 - Server code is plain Apps Script (V8, no modules). Every `.gs` shares one

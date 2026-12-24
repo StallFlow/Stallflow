@@ -193,7 +193,7 @@ SF.ASSISTANT_TOOLS = {
   },
   stallflow_sales: {
     write: false,
-    description: 'Read-only: without "market", every market with its id, date and what it took. With "market" (an id such as M07, a name, or "home" for between markets): every sale there with its order number, time, how it was paid, status and the jars on it. No customer names or numbers. Use this before correcting a sale.',
+    description: 'Read-only: without "market", every market with its id, date and what it took. With "market" (an id such as M07, a name, or "home" for between markets): every sale there with its order number, date, time, how it was paid, status and the jars on it. No customer names or numbers. Use this before correcting a sale.',
     props: { market: { type: 'string', description: 'Market id, name, or "home"' } }, need: [],
     run: function (a) {
       var orders = SF.orders();
@@ -217,7 +217,7 @@ SF.ASSISTANT_TOOLS = {
         totals: { sales: live.length, units: live.reduce(function (t, o) { return t + o.units; }, 0),
                   taken: Math.round(live.reduce(function (t, o) { return t + o.total; }, 0) * 100) / 100, byPaid: byPaid },
         sales: mine.map(function (o) {
-          return { orderNo: o.no, time: o.time, channel: o.channel, status: o.status, paid: o.paid,
+          return { orderNo: o.no, date: SF.dayOf(o.when), time: o.time, channel: o.channel, status: o.status, paid: o.paid,
                    total: o.total, note: o.channel === 'till' ? o.note : '',
                    lines: o.lines.map(function (l) {
                      return { productId: l.id, name: l.name, variant: size[l.id] || '', qty: l.qty, units: l.units,

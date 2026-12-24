@@ -484,7 +484,8 @@
       '<div class="row" style="margin-top:10px">' +
         '<button class="ghost" onclick="SFA.downloadTicked()">Download ticked (.zip)</button>' +
         (SFL.canShare() ? '<button class="ghost" id="sharebtn" onclick="SFA.shareTicked()">Send to printer app</button>' : '') +
-      '</div><div class="muted small" style="margin-top:6px">Or tap <b>PNG</b> next to a product for just that one.</div></div>';
+      '</div><div class="muted small" style="margin-top:6px">Or tap <b>PNG</b> next to a product for just that one, or ' +
+        '<b>Back</b> for its ingredients, allergens and dates.</div></div>';
   }
 
   function tickedProducts() {
@@ -601,6 +602,9 @@
               (p.variant ? ' · ' + esc(p.variant) : '') + ' · ' + money(p.price) + '</span></div>' +
               '<button class="ghost sm dl" onclick="SFA.downloadLabel(\'' + p.id + '\')" ' +
                 'aria-label="Download the label for ' + esc(p.name + (p.variant ? ' ' + p.variant : '')) + '">PNG</button>' +
+              (p.type === 'package' ? '' : '<button class="ghost sm" data-id="' + esc(p.id) + '" ' +
+                'onclick="SFA.backLabel(this.getAttribute(\'data-id\'))" aria-label="Back label for ' +
+                esc(p.name + (p.variant ? ' ' + p.variant : '')) + '">Back</button>') +
               '<input type="number" min="1" max="60" id="n-' + p.id + '" value="' +
               Math.max(1, Math.min(24, Math.round(p.onHand) || 1)) +
               '" onchange="SFA.drawLabels()"></div>';
@@ -617,6 +621,68 @@
         '<div class="foot">StallFlow · labels</div></div>';
     }
   });
+
+  /* ==================================================================
+     BACK LABELS: ingredients, allergens, batch and best before. The words are
+     kept per product name; the batch and date are for the jars being labelled now.
+     ================================================================== */
+  var backFor = null;
+  function isoDay(d) {
+    var p = function (x) { return (x < 10 ? '0' : '') + x; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  /** The date `months` after a yyyy-mm-dd day; the last day of a shorter month. */
+  function addMonths(day, months) {
+    var a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || '');
+    if (!a || !(months > 0)) return '';
+    var y = Number(a[1]), m = Number(a[2]) - 1 + months, last = new Date(y, m + 1, 0).getDate();
+    return isoDay(new Date(y, m, Math.min(Number(a[3]), last)));
+  }
+  function backText() {
+    var v = function (id) { return String((SF.el(id) || {}).value || '').replace(/\s+/g, ' ').trim(); };
+    return { name: backFor.name, size: backFor.variant && backFor.variant !== 'each' ? backFor.variant : '',
+             ingredients: v('bkin'), allergens: v('bkal'), storage: v('bkst'), batch: v('bkba'),
+             best: addMonths(v('bkmd'), Math.round(Number(v('bkmo')) || 0)), months: v('bkmo'),
+             origin: v('bkor'), maker: v('bkmk') };
+  }
+  /** What the law wants on the label and is not filled in yet, in plain words. */
+  function backMissing(f) {
+    return [['ingredients', 'ingredients'], ['allergens', 'allergens (type None if there are none)'],
+            ['batch', 'batch'], ['best', 'best before'], ['size', 'size'], ['origin', 'country'],
+            ['maker', 'name and address']]
+      .filter(function (x) { return !f[x[0]]; }).map(function (x) { return x[1]; });
+  }
+
+  /* ==================================================================
+     SPECIALS LIST: customers who asked to hear about specials
+     ================================================================== */
+  SF.screen({
+    id: 'specials', title: 'Specials list', cap: 'settings',
+    render: function () {
+      if (!SFA.specials || Date.now() - (SFA.specialsAt || 0) > 20000) setTimeout(SFA.loadSpecials, 0);
+      return '<div class="wrap"><div id="specialsbox">' +
+        (SFA.specials ? specialsHtml(SFA.specials)
+                      : '<div class="card"><div class="loading">Fetching the list…</div></div>') +
+        '</div><div class="foot">StallFlow · specials</div></div>';
+    }
+  });
+  function specialsHtml(d) {
+    var shop = SF.state.boot.profile.name;
+    if (SFA.specialsMsg === undefined) {
+      SFA.specialsMsg = 'Hi from ' + shop + '. \n\nReply STOP and we will not message you again.';
+    }
+    return '<div class="card"><h2>Specials list</h2>' +
+      '<div class="sub">Customers who ticked "tell me about specials" when they ordered. Message only these ' +
+        'people, and only about specials. If someone says stop, tap <b>Take off</b>: their name and number are wiped.</div>' +
+      '<div class="field"><label for="spmsg">Message</label><textarea id="spmsg" rows="5" ' +
+        'oninput="SFA.specialsMsg=this.value">' + esc(SFA.specialsMsg) + '</textarea>' +
+        '<div class="muted small">Tap WhatsApp next to a name and it opens with this message ready. You send it.</div></div>' +
+      (d.people.length ? d.people.map(function (p) {
+        return '<div class="rowitem"><div class="who"><b>' + esc(p.name) + '</b><span>since ' + esc(p.since) + '</span></div>' +
+          '<button class="sm" data-id="' + esc(p.id) + '" onclick="SFA.messageSpecials(this.getAttribute(\'data-id\'))">WhatsApp</button> ' +
+          '<button class="ghost sm" data-id="' + esc(p.id) + '" onclick="SFA.dropSpecials(this.getAttribute(\'data-id\'))">Take off</button></div>';
+      }).join('') : '<div class="empty">Nobody has asked yet.</div>') + '</div>';
+  }
 
   /* ==================================================================
      SETTINGS
@@ -940,6 +1006,91 @@
         SF.toast(res.released + ' released');
         SF.load('numbers');
       }).catch(function () { SF.toast('No signal. Try again when you have some.', true); });
+    },
+    backLabel: function (id) {
+      var d = SF.state.data.labels, p = d && SF.find(d.products, id);
+      if (!p) return;
+      backFor = p;
+      var all = d.facts || { by: {} }, f = all.by[String(p.name).trim().toLowerCase()] || {}, today = isoDay(new Date());
+      var may = SF.can('settings'), ro = may ? '' : ' readonly';
+      var box = function (bid, label, value, hint) {
+        return '<div class="field"><label for="' + bid + '">' + label + '</label><textarea id="' + bid + '" rows="2"' + ro +
+          ' placeholder="' + esc(hint) + '" oninput="SFA.backDraw()">' + esc(value || '') + '</textarea></div>';
+      };
+      SF.openSheet('<h2>Back label</h2><div class="sub">' + esc(p.name + (p.variant ? ' ' + p.variant : '')) +
+          '. The words are kept for every size of it.</div>' +
+        box('bkin', 'Ingredients, most first', f.ingredients, 'Fruit, sugar, lemon juice') +
+        box('bkal', 'Allergens', f.allergens, 'Such as wheat, milk, egg, nuts, sulphites. Or: None') +
+        box('bkst', 'How to keep it', f.storage, 'Keep in the fridge once opened') +
+        '<div class="row"><div class="field"><label for="bkmd">Made on</label>' +
+          '<input id="bkmd" type="date" value="' + today + '" oninput="SFA.backDraw()"></div>' +
+        '<div class="field"><label for="bkmo">Good for, months</label><input id="bkmo" type="number" min="0" max="60"' + ro +
+          ' value="' + esc(f.months || '') + '" oninput="SFA.backDraw()"></div>' +
+        '<div class="field"><label for="bkba">Batch</label><input id="bkba" maxlength="20" value="' +
+          today.slice(2).replace(/-/g, '') + '" oninput="SFA.backDraw()"></div></div>' +
+        box('bkmk', 'Who made it, with the street address', all.maker, 'Name, street, town') +
+        '<div class="field"><label for="bkor">Country</label><input id="bkor" maxlength="60"' + ro + ' value="' +
+          esc(all.origin || '') + '" placeholder="Product of South Africa" oninput="SFA.backDraw()"></div>' +
+        '<div class="lprev"><img id="bkprev" alt="How the back label looks"></div>' +
+        '<div class="muted small" id="bknote" style="margin:8px 0"></div>' +
+        '<div class="row">' + (may ? '<button class="ghost" onclick="SFA.backSave()">Save the words</button>' : '') +
+          '<button id="bkdl" onclick="SFA.backDownload()">Download</button></div>');
+      SFA.backDraw();
+    },
+    backDraw: function () {
+      if (!backFor || !SF.el('bkprev')) return;
+      var f = backText(), key = labelSize(), cv = SFL.backCanvas(f, key), miss = backMissing(f), z = SFL.size(key);
+      SF.el('bkprev').style.display = cv ? '' : 'none';
+      if (cv) SF.el('bkprev').src = cv.toDataURL('image/png');
+      SF.el('bkdl').disabled = !cv;
+      SF.el('bknote').textContent = z[2] + ' × ' + z[3] + ' mm. ' +
+        (cv ? '' : 'Too many words for this size: choose a bigger label on the page behind this. ') +
+        (miss.length ? 'Still to fill in: ' + miss.join(', ') + '.' : 'Everything is filled in.');
+    },
+    backSave: function () {
+      var f = backText(), d = SF.state.data.labels, months = Math.round(Number(f.months) || 0);
+      SF.write('saveLabelFacts', { name: f.name, ingredients: f.ingredients, allergens: f.allergens, storage: f.storage,
+                                   months: months, maker: f.maker, origin: f.origin }, function () {
+        d.facts = d.facts || { by: {} };
+        d.facts.by[String(f.name).trim().toLowerCase()] = { ingredients: f.ingredients, allergens: f.allergens,
+                                                             storage: f.storage, months: months };
+        d.facts.maker = f.maker; d.facts.origin = f.origin;
+      });
+      SF.toast('Saved for every size of ' + f.name);
+    },
+    backDownload: function () {
+      var key = labelSize(), p = backFor;
+      SFL.backPng(backText(), key).then(function (b) {
+        SFL.save(b, SFL.fileName(p, key).replace(/\.png$/, '-back.png'));
+        SF.toast('Saved ' + p.name + ' back label');
+      }, function () { SF.toast('Could not make that label.', true); });
+    },
+    specials: null,
+    loadSpecials: function () {
+      SF.get('specials').then(function (res) {
+        var box = SF.el('specialsbox');
+        if (!box) return;
+        if (!res || res.ok === false) throw new Error('refused');
+        SFA.specials = res.data; SFA.specialsAt = Date.now();
+        if (document.activeElement !== SF.el('spmsg') || !SF.el('spmsg')) box.innerHTML = specialsHtml(res.data);
+      }).catch(function () {
+        var box = SF.el('specialsbox');
+        if (box && !SFA.specials) box.innerHTML = '<div class="card"><div class="empty">Could not fetch the list. This needs signal.</div></div>';
+      });
+    },
+    messageSpecials: function (id) {
+      var p = SFA.specials && SF.find(SFA.specials.people, id);
+      if (!p) return;
+      var n = String(p.phone).replace(/\D/g, '');
+      if (/^0\d{9}$/.test(n)) n = '27' + n.slice(1);
+      window.open('https://wa.me/' + n + '?text=' + encodeURIComponent(SFA.specialsMsg || ''), '_blank', 'noopener');
+    },
+    dropSpecials: function (id) {
+      SF.write('removeFromSpecials', { id: id }, function () {
+        if (SFA.specials) SFA.specials.people = SFA.specials.people.filter(function (p) { return p.id !== id; });
+        SFA.specialsAt = Date.now();
+      });
+      SF.toast('Taken off the list');
     },
     people: null,
     loadPeople: function (force) {

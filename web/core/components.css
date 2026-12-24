@@ -182,10 +182,10 @@ input.pricebox{width:100px;text-align:right;padding:9px 10px;min-height:40px}
 tr.here{background:var(--surface-2)}
 
 /* ---- labels ------------------------------------------------------------- */
-.pick{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--rule)}
+.pick{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--rule)}
 .pick:last-child{border-bottom:none}
 .pick input[type=checkbox]{width:24px;height:24px;min-height:0;flex:none;accent-color:var(--brand)}
-.pick .info{flex:1;min-width:0}
+.pick .info{flex:1 1 130px;min-width:0}
 .pick .info b{display:block}
 .pick .info span{font-size:12.5px;color:var(--muted)}
 .pick input[type=number]{width:80px;text-align:center;min-height:40px}

@@ -1051,7 +1051,7 @@ window.SF = (function () {
     var extra = registry.screens.filter(function (sc) {
       return pluginOn(sc.plugin) && can(sc.cap);
     });
-    var core = ['guide', 'stocktake', 'labels', 'people', 'settings', 'health', 'report'].filter(function (id) {
+    var core = ['guide', 'stocktake', 'labels', 'specials', 'people', 'settings', 'health', 'report'].filter(function (id) {
       return screens[id] && can(screens[id].cap);
     }).map(function (id) { return screens[id]; });
 

@@ -3,8 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- preview: scripts/build-site.sh puts the stall's own name, words and picture here -->
 <title>Order ahead</title>
-<meta name="description" content="Reserve before the market and skip the queue. Pay at the stall.">
+<meta name="description" content="See what is available and order online. Nothing to pay on this page.">
+<!-- /preview -->
 <link rel="preconnect" href="https://script.google.com" crossorigin>
 <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
 <link rel="stylesheet" href="core/ui.css">
@@ -25,6 +27,7 @@
   .item{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--rule)}
   .item:last-child{border-bottom:none}
   .item .info{flex:1;min-width:0}
+  .item .pic{width:64px;height:64px;flex:none;object-fit:cover;border-radius:10px;background:var(--surface-2)}
   .item .nm{font-weight:700}
   .item .meta{font-size:12.5px;color:var(--muted);margin-top:3px}
   .item.out{opacity:.45}
@@ -325,7 +328,7 @@ function paintBasket(){
   var pay = payNow(), a = el('amt'), n = el('feeline'), b = el('go');
   if (a) a.textContent = money(pay.total);
   if (n) n.textContent = pay.fee === null ? '' : money(pay.goods) + ' + ' + money(pay.fee) + ' courier';
-  if (b) b.textContent = pay.fee === null ? 'Reserve \u2014 pay at the stall' : 'Order \u2014 pay by EFT';
+  if (b) b.textContent = pay.fee === null ? payLabel() : 'Order \u2014 pay by EFT';
 }
 
 function hero(withMarket){
@@ -371,8 +374,9 @@ function chooser(){
 function draw(){
   var pr = DATA.profile, t = totals();
   // Keep what has been typed: the page is redrawn when the basket changes.
-  var kept = {};
+  var kept = {}, ticked = {};
   ['nm','ph','nt','cw'].forEach(function(id){ var e = el(id); if (e) kept[id] = e.value; });
+  ['cs','sp'].forEach(function(id){ var e = el(id); if (e) ticked[id] = e.checked; });
   var cur = courierOn();
   if (!cur) SHIP = 'collect';
   if (!DATA.open || CHOOSING){ el('app').innerHTML = chooser(); return; }
@@ -387,7 +391,9 @@ function draw(){
 
   var groups = {};
   shownProducts().forEach(function(p){ (groups[p.category||''] = groups[p.category||'']||[]).push(p); });
-  var cats = Object.keys(groups).sort();
+  // Gift boxes first, then the rest by name.
+  var boxFirst = function(c){ return groups[c].some(function(p){ return p.type === 'package'; }) ? 0 : 1; };
+  var cats = Object.keys(groups).sort(function(a, b){ return boxFirst(a) - boxFirst(b) || (a < b ? -1 : a > b ? 1 : 0); });
   var list = cats.map(function(cat){
     return '<div class="catgroup" data-cat="' + esc(cat) + '">' +
       (cat ? '<div class="cat">' + esc(cat) + '</div>' : '') +
@@ -408,7 +414,9 @@ function draw(){
 
   el('app').innerHTML = head +
     '<div class="wrap"><div class="card"><h2>Choose what you want</h2>' +
-      '<div class="sub">Nothing is paid now. You pay at the table when you fetch it.</div>' +
+      '<div class="sub">Nothing is paid now. ' + (DATA.market && DATA.market.home
+        ? 'We arrange the collection with you, and you pay when you collect.'
+        : 'You pay at the table when you fetch it.') + '</div>' +
       finder + list + boxList() + '</div>' +
       (cur ? shipCard(cur) : '') +
       '<div class="card"' + (t.count ? '' : ' style="display:none"') + '>' +
@@ -422,6 +430,9 @@ function draw(){
           '<input id="nt" placeholder="Collecting after 11, gift wrap, …"></div>' +
         '<div class="consent"><input type="checkbox" id="cs">' +
           '<label for="cs">' + esc(DATA.consentText) + '</label></div>' +
+        (DATA.specialsText
+          ? '<div class="consent" style="margin-top:10px"><input type="checkbox" id="sp">' +
+            '<label for="sp">' + esc(DATA.specialsText) + '</label></div>' : '') +
       '</div>' +
       friendLink() + '<div class="foot">Powered by StallFlow</div></div>' +
     (t.count
@@ -429,9 +440,10 @@ function draw(){
         '<span class="muted small">' + t.count + ' reserved</span>' +
         '<span class="amt" id="amt">' + money(t.value) + '</span></div>' +
         '<div class="muted small" id="feeline" style="text-align:right;margin:-6px 0 8px"></div>' +
-        '<button class="block" id="go" onclick="submit()">Reserve — pay at the stall</button></div>'
+        '<button class="block" id="go" onclick="submit()">' + payLabel() + '</button></div>'
       : '');
   Object.keys(kept).forEach(function(id){ var e = el(id); if (e) e.value = kept[id]; });
+  Object.keys(ticked).forEach(function(id){ var e = el(id); if (e) e.checked = ticked[id]; });
   paintBasket();
   applyFind();
   if (PID && !PID_SHOWN) {
@@ -490,6 +502,22 @@ function shownProducts(){
   });
 }
 
+/**
+ * A product's photo, if the stall has one: stalls/<slug>/photos/<name>-<size>.jpg, or
+ * <name>.jpg for every size. build-site.sh lists them in config.js.
+ */
+function photo(p){
+  var all = (window.STALLFLOW || {}).photos || {};
+  function key(s){ return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+  var file = all[key(p.name + ' ' + (p.variant || ''))] || all[key(p.name)];
+  return file ? '<img class="pic" loading="lazy" alt="" src="' + esc(file) + '" onerror="this.remove()">' : '';
+}
+
+/** What the order button says when it is not a courier order. */
+function payLabel(){
+  return DATA.market && DATA.market.home ? 'Order — pay when you collect' : 'Reserve — pay at the stall';
+}
+
 function itemRow(p){
   var have = CART[p.id] || 0;
   var out = p.available !== null && p.available <= 0;
@@ -505,7 +533,7 @@ function itemRow(p){
   var choosing = p.type === 'package' && (p.slots || []).some(function(s){ return s.kind === 'pick'; });
   var inBoxes = BOXES.filter(function(b){ return b.id === p.id; }).length;
   return '<div class="item' + (out ? ' out' : '') + (p.id === PID ? ' hl' : '') + '" id="it-' + esc(p.id) + '" data-text="' +
-    esc([p.name, p.variant, p.category].join(' ').toLowerCase()) + '">' +
+    esc([p.name, p.variant, p.category].join(' ').toLowerCase()) + '">' + photo(p) +
     '<div class="info"><div class="nm">' + esc(p.name) +
       (p.variant ? ' <span class="muted small">' + esc(p.variant) + '</span>' : '') + '</div>' +
       '<div class="meta">' + price + ' &nbsp; ' + left +
@@ -666,6 +694,7 @@ function submit(){
               Math.random().toString(36).slice(2,8),
             market: DATA.market ? DATA.market.id : WANT,
             name:name, phone:phone, note:el('nt').value||'', consent:true, lines:lines,
+            specials: !!(el('sp') && el('sp').checked),
             delivery: ship ? { mode: ship, where: where } : undefined })
     .then(function(res){
       if (!res.ok){

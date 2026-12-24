@@ -279,6 +279,47 @@ var SFL = (function () {
     return cv;
   }
 
+  /**
+   * The back label: ingredients, allergens, dates and who made it. `f` = { name, size,
+   * ingredients, allergens, storage, batch, best, origin, maker }; a blank part is left off.
+   * The type is as big as fits the label; null when it would come out smaller than 1.6 mm.
+   */
+  function backCanvas(f, key) {
+    var s = size(key);
+    DPI = s[4] || 300;
+    var W = px(s[2]), H = px(s[3]), m = px(2);
+    var cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    var ctx = cv.getContext('2d');
+    var parts = [
+      ['800', [f.name, f.size].filter(Boolean).join(' ')],
+      ['500', f.ingredients && 'Ingredients: ' + f.ingredients],
+      ['800', f.allergens && 'Allergens: ' + f.allergens],
+      ['500', f.storage],
+      ['700', [f.batch && 'Batch ' + f.batch, f.best && 'Best before ' + f.best].filter(Boolean).join(' · ')],
+      ['500', [f.size && 'Net ' + f.size, f.origin].filter(Boolean).join(' · ')],
+      ['500', f.maker]
+    ].filter(function (p) { return p[1]; });
+    var width = W - m * 2, room = H - m * 2, gap = 0.25, least = Math.max(1, px(1.6));
+    for (var fs = px(4); fs >= least; fs--) {
+      var set = [], high = 0, fits = true;
+      for (var i = 0; i < parts.length && fits; i++) {
+        var r = fit(ctx, parts[i][1], width, fs, fs, 99, parts[i][0]);
+        // fit() shortens what it cannot place; on this label nothing may be cut.
+        if (r.lines.join(' ') !== String(parts[i][1]).replace(/\s+/g, ' ').trim()) fits = false;
+        set.push(r);
+        high += r.lines.length * fs * 1.08 + (i ? fs * gap : 0);
+      }
+      if (!fits || high > room) continue;
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+      ctx.textBaseline = 'top';
+      var y = m;
+      set.forEach(function (r) { y = lines(ctx, r, m, y, '#000') + fs * gap; });
+      return cv;
+    }
+    return null;
+  }
+
   /* ---- bytes: CRC-32, a 300 dpi PNG, a stored .zip ---------------------- */
   var TABLE = (function () {
     var t = [];
@@ -596,11 +637,16 @@ var SFL = (function () {
   }
 
   return {
-    sizes: SIZES, size: size, canvas: canvas, fileName: fileName, save: save, zip: zip,
+    sizes: SIZES, size: size, canvas: canvas, backCanvas: backCanvas, fileName: fileName, save: save, zip: zip,
     poster: poster, posterBlob: posterBlob, posterPdf: posterPdf, loadArt: loadArt,
     useLogo: useLogo,
     png: function (p, key, shop, look) {
       return pngBytes(canvas(p, key, shop, look), size(key)[4]).then(function (b) { return new Blob([b], { type: 'image/png' }); });
+    },
+    backPng: function (f, key) {
+      var cv = backCanvas(f, key);
+      return cv ? pngBytes(cv, size(key)[4]).then(function (b) { return new Blob([b], { type: 'image/png' }); })
+                : Promise.reject(new Error('too small'));
     },
     pngBytes: function (p, key, shop, look) { return pngBytes(canvas(p, key, shop, look), size(key)[4]); },
     /** True where the phone can hand files straight to another app (a printer's app). */

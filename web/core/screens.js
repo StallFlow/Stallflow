@@ -275,6 +275,26 @@
       '<select id="sellat" class="bigsel" onchange="SFT.sellAt(this.value)">' + opts + '</select></div>';
   }
 
+  /* The same goods rung up twice: once between markets and once under a regular buyer, or twice
+     on one day in the same place. Only for sales with no market day; a market is never slowed down. */
+  function cartKey() {
+    var n = {};
+    cart.forEach(function (l) { n[l.id] = (n[l.id] || 0) + l.units; });
+    return Object.keys(n).sort().map(function (id) { return id + 'x' + Math.round(n[id] * 1000) / 1000; }).join(',');
+  }
+  function dayToday() {
+    var d = new Date(), p = function (x) { return (x < 10 ? '0' : '') + x; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function alreadyRung() {
+    var at = SF.sellingAt(), till = SF.state.data.till || {};
+    if (!at || at.date || !till.recent) return null;
+    var key = cartKey(), today = dayToday();
+    return till.recent.filter(function (r) {
+      return r.key === key && (r.marketId !== at.id || r.day === today);
+    }).pop() || null;
+  }
+
   /* Type first, then the product, then its size: never a long list. */
   var pickName = null;
   var payFor = null;          // a pre-order being paid for; null while ringing up a sale
@@ -889,7 +909,7 @@
       SF.el('doSale').disabled = short;
     },
 
-    recordSale: function () {
+    recordSale: function (sure) {
       if (payFor) {
         // A pre-order: mark it paid (and handed over, where there is no Collect step).
         var o = payFor, back = method === 'cash' ? Math.round((tendered - o.total) * 100) / 100 : 0;
@@ -905,6 +925,16 @@
         return;
       }
       if (!cart.length) return;
+      var twin = sure ? null : alreadyRung();
+      if (twin) {
+        SF.openSheet('<h2>Is this sale already in?</h2>' +
+          '<div class="sub">The same items for ' + money(twin.total) + ' were rung up on ' + esc(twin.day) +
+            ' under <b>' + esc(twin.at) + '</b>' + (twin.no ? ' (' + esc(twin.no) + ')' : '') + '.</div>' +
+          '<button class="ok block" id="newsale" onclick="SFT.recordSale(true)">It is a new sale, ring it up</button>' +
+          '<button class="ghost block" style="margin-top:8px" onclick="SF.closeSheet()">Back to the till</button>');
+        return;
+      }
+      var soldKey = cartKey();
       var t = cartTotals();
       var change = method === 'cash' ? Math.round((tendered - t.total) * 100) / 100 : 0;
       var how = method;
@@ -944,6 +974,9 @@
             if (p && p.onHand !== undefined) p.onHand -= l.units;
           });
         });
+        if (till && till.recent && at && !at.date) {
+          till.recent.push({ no: '', day: dayToday(), marketId: at.id, at: at.name, key: soldKey, total: t.total });
+        }
         if (till) {
           till.totals.takings += t.total;
           till.totals.units += snapshot.reduce(function (a, l) { return a + l.units; }, 0);

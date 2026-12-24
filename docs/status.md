@@ -1,6 +1,6 @@
 # Where things stand
 
-_Last updated 20 October 2026._
+_Last updated 24 December 2026._
 
 ## Live
 
@@ -56,6 +56,12 @@ key should move to that account too.
   for between markets.
 - **Collect** has the same "Selling at" picker as the till, so each phone sees
   the orders for the market it is at.
+
+- The order page shows gift boxes first, has its own link preview, and shows product photos once
+  there are any in `stalls/<slug>/photos/`.
+- **More › Specials list**: customers who ticked the optional specials box when ordering.
+- **More › QR labels › Back**: a back label with ingredients, allergens, batch and best before. The
+  maker still has to supply the words.
 
 ## Place suggestions in the app (on)
 
