@@ -264,6 +264,16 @@ go through `SF.once` so a retried request never runs twice.
   allergens, storage and months are kept per product *name* (all sizes); `labelMaker` and `labelOrigin`
   are the same for every product. Batch and made-on date are typed when printing and not kept. Never fill
   in ingredients or allergens for a stall: the maker supplies them. Type under 1.6 mm is refused.
+- **Orders waiting everywhere**: the till's reply carries `elsewhere` (`SF.ordersElsewhere`: other markets'
+  open pre-orders, never a phone number) and `courier` (so courier orders can be finished with Collect
+  off). The baking list (`bakingFor` in screens.js) is worked out on the phone from those same lists, by
+  product id; it stays out of the way where the kitchen board is on.
+- **Undo a sale** (`undoSale`): the phone names the sale by the `opId` it was sent with, never an order
+  number. Today's till sales only, and not once the market is cashed up. It goes through `cancelOrder`.
+- **Cost ids** come from `SF.nextExpenseId` and are never reused (schema 15 repaired shared ones). Costs are the
+  one kind of row really deleted, so never number them from the row count. `deleteExpense` also checks what the cost was.
+- **Cash-up is for anyone who sells** (`sell`); a cashup plugin filter on `dashboard` puts the result on Numbers.
+  `boot` needs only `report`, which every role has: put nothing in its reply a viewer may not see.
 - **Same sale twice?** The till's `recent` (`SF.recentDirect`, 45 days, no-date markets only) lets the
   app ask before ringing up the same goods again under another direct buyer, or twice in a day in one
   place (`SF.saleKey` and `cartKey` in screens.js must match). It only asks: it never refuses a sale, and

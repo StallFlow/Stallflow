@@ -941,6 +941,34 @@ SF.recentDirect = function () {
   });
 };
 
+/** Pre-orders still to be paid or handed over at any market but this one. No phone numbers: names are enough here. */
+SF.ordersElsewhere = function (market) {
+  var by = {};
+  SF.markets().forEach(function (m) { by[m.id] = m; });
+  return SF.orders().filter(function (o) {
+    return o.marketId !== market && o.channel === 'preorder' && !o.delivery &&
+           (o.status === 'reserved' || o.status === 'paid');
+  }).sort(function (a, b) { return a.when - b.when; }).map(function (o) {
+    var m = by[o.marketId] || {};
+    return { no: o.no, when: o.when, time: o.time, day: SF.dayOf(o.when), customer: o.customer,
+             lines: o.lines, units: o.units, total: o.total, status: o.status, note: o.note,
+             marketId: o.marketId, marketDate: m.date || '',
+             marketName: o.marketId === SF.HOME ? 'Between markets' : m.name || 'Another market' };
+  });
+};
+
+/** Courier orders waiting for the EFT, and paid ones waiting to be sent, oldest first. */
+SF.courierOrders = function () {
+  var all = SF.orders().filter(function (o) {
+    return o.delivery && (o.status === 'reserved' || o.status === 'paid');
+  }).sort(function (a, b) { return a.when - b.when; });
+  all.forEach(function (o) { o.toPay = SF.toPay(o); });
+  return {
+    unpaid: all.filter(function (o) { return o.status === 'reserved'; }),
+    toSend: all.filter(function (o) { return o.status === 'paid'; })
+  };
+};
+
 SF.action('till', 'sell', 'read', function (p) {
   var market = SF.sellMarket(p && p.marketId);
   var forHere = { market: market };
@@ -958,6 +986,10 @@ SF.action('till', 'sell', 'read', function (p) {
   });
 
   return {
+    // Orders that would otherwise be out of sight on this phone: every other market's
+    // (between markets included), and the ones that go by courier.
+    elsewhere: SF.ordersElsewhere(market),
+    courier: SF.courierOrders(),
     products: SF.products(forHere).map(function (p) {
       return { id: p.id, name: p.name, variant: p.variant, category: p.category,
                type: p.type, unit: p.unit, weighed: p.weighed, price: p.price,
@@ -1092,6 +1124,26 @@ SF.action('cancelOrder', 'orders', 'write', function (p, ctx) {
   }
   SF.emit('order.cancelled', { orderNo: o.no }, ctx);
   return { ok: true };
+});
+
+/**
+ * Undo the sale this phone has just rung up. The phone names the sale by its own opId, because it
+ * may never have seen the order number (no signal, or the reply was lost). Only a till sale of
+ * today, and only while its market is still open: the cash-up has already counted the rest.
+ */
+SF.action('undoSale', 'sell', 'write', function (p, ctx) {
+  var no = '', saleOp = String(p.saleOp || '');
+  if (saleOp) SF.rows('ops').forEach(function (r) {
+    if (String(r.OpId) === saleOp && String(r.Action) === 'sell') no = SF.json(r.Result, {}).orderNo || no;
+  });
+  var o = no ? SF.findOrder(no) : null;
+  if (!o || o.channel !== 'till') return { ok: false, message: 'That sale is not in the shop, so there is nothing to undo.' };
+  if (o.status === 'cancelled') return { ok: true, orderNo: o.no };
+  if (SF.dayOf(o.when) !== SF.today()) return { ok: false, message: 'Only a sale from today can be undone here. Ask the owner.' };
+  var closed = SF.markets().some(function (m) { return m.id === o.marketId && m.status === SF.CASHED; });
+  if (closed) return { ok: false, message: 'That market is already cashed up. The owner can reopen it first.' };
+  var res = SF.CORE_ACTIONS.cancelOrder.fn({ orderNo: o.no }, ctx);
+  return res.ok ? { ok: true, orderNo: o.no } : res;
 });
 
 SF.action('queue', 'orders', 'read', function (p) {
@@ -1594,7 +1646,8 @@ SF.action('dashboard', 'reports', 'read', function (p) {
     stockUnits += x.onHand;
   });
 
-  return {
+  // A plugin may add to what Numbers shows (the cash-up adds how the tin counted).
+  return SF.filter('dashboard', {
     marketId: id,
     markets: SF.markets(),
     summary: summarise(id),
@@ -1616,7 +1669,7 @@ SF.action('dashboard', 'reports', 'read', function (p) {
     takesOrders: SF.takesOrders(SF.orderMarket(id === SF.HOME ? 'home' : id)),
     liveId: SF.activeMarket(),
     marketPassed: SF.marketPassed()
-  };
+  }, { marketId: id });
 });
 
 SF.action('addMarket', 'settings', 'write', function (p) {
@@ -1763,6 +1816,18 @@ SF.action('setHomeOrders', 'settings', 'write', function (p) {
   return { ok: true, open: !!p.open };
 });
 
+/** The next cost's id: one past the highest ever given out, so a removed cost's id is never reused. */
+SF.nextExpenseId = function () {
+  var top = Number(SF.get('lastExpenseNo', 0)) || 0;
+  SF.rows('expenses').forEach(function (x) {
+    var m = /^E-(\d+)$/.exec(String(x.ExpenseId));
+    if (m) top = Math.max(top, Number(m[1]));
+  });
+  top++;
+  SF.set('lastExpenseNo', top);
+  return 'E-' + (top < 1000 ? ('00' + top).slice(-3) : top);
+};
+
 SF.action('addExpense', 'expenses', 'write', function (p) {
   var marketId = String(p.marketId || SF.activeMarket());
   var description = String(p.description || '').trim().slice(0, 60);
@@ -1770,7 +1835,7 @@ SF.action('addExpense', 'expenses', 'write', function (p) {
   if (!marketId) return { ok: false, message: 'Choose a market first.' };
   if (description.length < 2) return { ok: false, message: 'What was the money for?' };
   if (amount <= 0) return { ok: false, message: 'Enter the amount.' };
-  var id = 'E-' + ('000' + (SF.rows('expenses').length + 1)).slice(-3);
+  var id = SF.nextExpenseId();
   SF.append('expenses', {
     ExpenseId: id, MarketId: marketId, Description: description, Amount: amount,
     Category: String(p.category || 'Other').slice(0, 30), When: new Date()
@@ -1781,6 +1846,10 @@ SF.action('addExpense', 'expenses', 'write', function (p) {
 SF.action('deleteExpense', 'expenses', 'write', function (p) {
   var all = SF.rows('expenses');
   for (var i = 0; i < all.length; i++) {
+    // The app also says what the cost was: a phone still showing an old list, where two costs
+    // shared an id, then never removes a different one from the one that was tapped.
+    if (p.description !== undefined && (String(all[i].Description || '') !== String(p.description) ||
+        SF.num(all[i].Amount) !== SF.num(p.amount))) continue;
     if (String(all[i].ExpenseId) === String(p.expenseId)) {
       SF.sheet('expenses').deleteRow(all[i]._row);
       SF.touch('expenses');
@@ -1832,7 +1901,8 @@ SF.runDataFixes = function () {
   return done;
 };
 
-SF.action('boot', 'sell', 'read', function (p, ctx) {
+// `report` is the one thing every role may do, so everyone signed in can open the app.
+SF.action('boot', 'report', 'read', function (p, ctx) {
   SF.runDataFixes();
   // New code with new tabs: upgrade the sheet on first open instead of
   // waiting for someone to find StallFlow > Set up / upgrade.

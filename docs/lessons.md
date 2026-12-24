@@ -22,4 +22,5 @@ Newest at the top. One line per job:
 
 `date · agent · job in a few words · minutes · result (merged first time, needed fixes, or open) · Went wrong: … · Worked: … · Tip: …`
 
+2026-12-24 · builder · six fixes from the role review (cost ids, viewer opens, orders waiting everywhere, undo a sale, baking list, helper counts the tin) · about 60 · open · Went wrong: the same biscuit was counted twice, because an order line carries the name without the size and a box's contents carry both · Worked: a test with the item both loose and in a box, and looking at 320 px pictures of each new screen · Tip: add things up by product id, never by name
 2026-12-24 · builder · order page, specials list, back labels, double-sale question, market tidy-up · about 60 · open · Went wrong: one more button in a list row pushed the labels screen off a small phone with large text · Worked: the every-screen width test caught it · Tip: let a row wrap before adding a button to it

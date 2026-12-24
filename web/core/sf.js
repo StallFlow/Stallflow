@@ -393,10 +393,11 @@ window.SF = (function () {
 
   /**
    * Queue a change and show it immediately. `optimistic` mutates the cached
-   * data so the screen stays truthful with no signal.
+   * data so the screen stays truthful with no signal. `opId` only when the caller
+   * needs to name this change again later (undoing a sale).
    */
-  function write(action, payload, optimistic) {
-    var op = { opId: uid(), action: action, payload: payload || {}, at: Date.now() };
+  function write(action, payload, optimistic, opId) {
+    var op = { opId: opId || uid(), action: action, payload: payload || {}, at: Date.now() };
     if (optimistic) {
       try { optimistic(); } catch (e) { /* a stale cache must never block a sale */ }
       Object.keys(SOURCE).forEach(function (v) {
@@ -1014,6 +1015,8 @@ window.SF = (function () {
 
   function route() {
     var v = (location.hash || '#till').slice(1);
+    // Somebody who does not sell (a viewer) has no till: their first screen is Numbers.
+    if (v === 'till' && S.ready && !can('sell') && can('reports')) { location.replace('#numbers'); return; }
     if (v === 'more') { openMore(); location.replace('#' + S.view); return; }
     // An old bookmark to Collect, at a stall without one, goes to the till.
     if (v === 'collect' && S.ready && !collectOn()) { location.replace('#till'); return; }
@@ -1022,7 +1025,7 @@ window.SF = (function () {
     // for nothing. A request without a token is refused and signs them out.
     if (!S.ready) return;
     render();
-    load(v);
+    load((screens[v] && screens[v].from) || v);      // `from`: a screen drawn from another one's data
     window.scrollTo(0, 0);
   }
 
@@ -1051,8 +1054,9 @@ window.SF = (function () {
     var extra = registry.screens.filter(function (sc) {
       return pluginOn(sc.plugin) && can(sc.cap);
     });
-    var core = ['guide', 'stocktake', 'labels', 'specials', 'people', 'settings', 'health', 'report'].filter(function (id) {
-      return screens[id] && can(screens[id].cap);
+    var core = ['baking', 'guide', 'stocktake', 'labels', 'specials', 'people', 'settings', 'health', 'report'].filter(function (id) {
+      return screens[id] && can(screens[id].cap) &&
+             !(id === 'baking' && pluginOn('kitchen'));       // the kitchen board does that job there
     }).map(function (id) { return screens[id]; });
 
     openSheet(
@@ -1359,6 +1363,11 @@ window.SF = (function () {
     if (cached) { S.boot = cached; begin(); }
     return get('boot').then(function (res) {
       if (res && res.code === 'auth') { signOut(true); return; }
+      if (res && res.ok === false && !res.retry && !cached) {
+        // The shop answered and said no: do not blame the signal.
+        paintSignIn(res.message || 'The shop did not open. Ask the owner.');
+        return;
+      }
       if (!res || res.ok === false) throw new Error('boot refused');
       S.boot = res.data;
       LS.set('sf.boot', res.data);

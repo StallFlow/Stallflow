@@ -121,8 +121,169 @@
     if (!lastSale) return '';
     return '<div class="lastsale"><span>Last sale <b>' + money(lastSale.total) + '</b> · ' +
       esc(lastSale.methodName) + '</span>' +
-      '<button class="ghost sm" onclick="SFT.receipt()">Send receipt</button></div>';
+      '<span class="acts"><button class="ghost sm" onclick="SFT.receipt()">Send receipt</button>' +
+      (lastSale.opId && isoDay(lastSale.when) === dayToday()
+        ? '<button class="ghost sm" onclick="SFT.undo()">Undo</button>' : '') + '</span></div>';
   }
+
+  /** Take a sale off the screen's stock and totals (sign 1), or put it back when it is undone (-1). */
+  function applySale(sale, sign) {
+    var till = SF.state.data.till, stock = SF.state.data.stock;
+    [till, stock].forEach(function (d) {
+      if (!d) return;
+      var take = function (id, n) {
+        var p = SF.find(d.products, id);
+        if (!p) return;
+        if (p.available !== null && p.available !== undefined) p.available = p.available - sign * n;
+        if (p.onHand !== undefined) p.onHand -= sign * n;
+      };
+      sale.cart.forEach(function (l) {
+        if (l.type !== 'package') { take(l.id, l.units); return; }
+        // The box has no stock of its own: its jars come off the shelf.
+        (l.contents || []).forEach(function (c) { if (!c.made) take(c.id, c.qty); });
+        var bx = SF.find(d.products, l.id);
+        if (bx && bx.available !== null && bx.available !== undefined) bx.available = Math.max(0, bx.available - sign * l.units);
+      });
+    });
+    if (!till || till.marketId !== sale.marketId) return;
+    till.totals.takings += sign * sale.total;
+    till.totals.units += sign * sale.cart.reduce(function (a, l) { return a + l.units; }, 0);
+    till.totals.orders += sign;
+    till.totals.tillTotal += sign * sale.total;
+    till.totals.tillCount += sign;
+  }
+
+  /* ---- Orders waiting: this market's, every other market's and the courier's ---- */
+
+  function past(d, date) { return !!(date && d.today && date < d.today); }
+
+  /** Everything ordered ahead and not finished yet, one list, each with the market it is for. */
+  function openOrders(d) {
+    var here = null;
+    (d.markets || []).concat(d.allMarkets || []).forEach(function (m) { if (m.id === d.marketId) here = here || m; });
+    var mine = { id: d.marketId, name: d.marketId === 'HOME' ? 'Between markets' : here ? here.name : 'This market',
+                 date: here && d.marketId !== 'HOME' ? here.date || '' : '' };
+    var tag = function (list, m) {
+      return (list || []).map(function (o) { return { o: o, market: m }; });
+    };
+    var cr = d.courier || {};
+    return tag(d.unpaid, mine).concat(tag(d.waiting, mine),
+      (d.elsewhere || []).map(function (o) {
+        return { o: o, market: { id: o.marketId, name: o.marketName, date: o.marketDate } };
+      }),
+      tag((cr.unpaid || []).concat(cr.toSend || []), { id: 'courier', name: 'By courier', date: '' }));
+  }
+
+  /** The same list by market: the soonest day first, then the ones with no day. */
+  function byMarket(list) {
+    var by = {}, out = [];
+    list.forEach(function (x) {
+      if (!by[x.market.id]) { by[x.market.id] = { market: x.market, orders: [] }; out.push(by[x.market.id]); }
+      by[x.market.id].orders.push(x.o);
+    });
+    return out.sort(function (a, b) {
+      var x = a.market.date || '9999', y = b.market.date || '9999';
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
+  }
+
+  function dayWords(d, date) {
+    return !date ? '' : date === d.today ? 'today' : past(d, date) ? 'was on ' + esc(date) : esc(date);
+  }
+
+  /** One slim bar (the till must stay free for selling) for every order waiting anywhere, so none hides behind the market this phone is set to. */
+  function ordersCard(d) {
+    var open = openOrders(d);
+    if (!open.length) return '';
+    var owed = open.reduce(function (a, x) { return a + (x.o.status === 'reserved' ? x.o.toPay || x.o.total : 0); }, 0);
+    return '<div class="lastsale waitcard"><span><b>Orders waiting: ' + open.length + '</b>' +
+      (owed ? ' \u00b7 ' + money(owed) + ' to pay' : ' \u00b7 all paid') +
+      byMarket(open).map(function (g) {
+        var when = dayWords(d, g.market.date);
+        return '<br>' + esc(g.market.name) + (when ? ' (' + when + ')' : '') + ': ' + g.orders.length;
+      }).join('') + '</span>' +
+      '<button class="ghost sm" onclick="SF.pickTab(\'till\',\'topay\')">See orders</button></div>';
+  }
+
+  /** What has to be made for the orders waiting: made-to-order lines, and those packed in a box. */
+  function bakingFor(d) {
+    var totals = {}, order = [], groups = [], skipped = 0;
+    // An order line has the product's name alone, a box's contents have the size too: use one
+    // name for both, or the same biscuit is counted as two.
+    var named = function (id, name, opts) {
+      var p = SF.find(d.products, id);
+      return (p ? p.name + (p.variant ? ' ' + p.variant : '') : name) + (opts ? ' (' + opts + ')' : '');
+    };
+    byMarket(openOrders(d)).forEach(function (g) {
+      var rows = [];
+      g.orders.forEach(function (o) {
+        var items = [];
+        (o.lines || []).forEach(function (l) {
+          var opts = (l.options || []).map(function (x) { return x.name || x.choice; }).join(', ');
+          if (l.type === 'made') items.push({ name: named(l.id, l.name, opts), qty: l.qty });
+          (l.contents || []).forEach(function (c) {
+            if (c.made) items.push({ name: named(c.id, c.name), qty: c.qty, box: l.name });
+          });
+        });
+        if (!items.length) return;
+        // Not paid, and its market has been and gone: nobody is coming for it.
+        if (o.status === 'reserved' && past(d, g.market.date)) { skipped++; return; }
+        items.forEach(function (i) {
+          if (!totals[i.name]) { totals[i.name] = 0; order.push(i.name); }
+          totals[i.name] += i.qty;
+        });
+        rows.push({ o: o, items: items });
+      });
+      if (rows.length) groups.push({ market: g.market, rows: rows });
+    });
+    return { groups: groups, skipped: skipped,
+             totals: order.map(function (n) { return { name: n, qty: totals[n] }; })
+                          .sort(function (a, b) { return b.qty - a.qty; }) };
+  }
+
+  function bakingCard(d) {
+    if (SF.pluginOn('kitchen')) return '';
+    var b = bakingFor(d);
+    if (!b.totals.length) return '';
+    return '<div class="lastsale bakecard"><span><b>To bake:</b> ' +
+      b.totals.slice(0, 3).map(function (t) { return t.qty + ' \u00d7 ' + esc(t.name); }).join(', ') +
+      (b.totals.length > 3 ? ' and more' : '') + '</span>' +
+      '<button class="ghost sm" onclick="SF.go(\'baking\')">Baking list</button></div>';
+  }
+
+  SF.screen({
+    id: 'baking', title: 'Baking list', cap: 'orders', from: 'till',
+    render: function () {
+      var d = SF.state.data.till;
+      if (!d) return '<div class="wrap"><div class="card"><div class="empty">' +
+        (SF.state.online ? 'Loading\u2026' : 'This needs signal the first time.') + '</div></div></div>';
+      var b = bakingFor(d);
+      if (!b.totals.length) {
+        return '<div class="wrap"><div class="card"><h2>Baking list</h2><div class="empty">Nothing to bake for the ' +
+          'orders waiting.</div></div><div class="foot">StallFlow \u00b7 baking list</div></div>';
+      }
+      return '<div class="wrap"><div class="card"><h2>Bake this many</h2>' +
+          '<div class="sub">For every order waiting, at every market, the ones inside gift boxes too.</div>' +
+          b.totals.map(function (t) {
+            return '<div class="rowitem"><div class="who"><b>' + esc(t.name) + '</b></div><span class="amt">' + t.qty + '</span></div>';
+          }).join('') + '</div>' +
+        b.groups.map(function (g) {
+          var when = dayWords(d, g.market.date);
+          return '<div class="card"><h2>' + esc(g.market.name) + '</h2>' + (when ? '<div class="sub">' + when + '</div>' : '') +
+            g.rows.map(function (r) {
+              return '<div class="porder"><div class="hd"><div class="who"><b>' + esc(r.o.customer) + '</b><span>' + esc(r.o.no) +
+                ' \u00b7 ' + (r.o.status === 'reserved' ? 'not paid yet' : 'paid') + '</span></div></div><ul class="items">' +
+                r.items.map(function (i) {
+                  return '<li><b>' + i.qty + ' \u00d7</b> ' + esc(i.name) +
+                    (i.box ? ' <span class="muted small">in ' + esc(i.box) + '</span>' : '') + '</li>';
+                }).join('') + '</ul></div>';
+            }).join('') + '</div>';
+        }).join('') +
+        (b.skipped ? '<p class="muted small">' + b.skipped + (b.skipped === 1 ? ' unpaid order is' : ' unpaid orders are') +
+          ' left out because the market has passed.</p>' : '') +
+        '<div class="foot">StallFlow \u00b7 baking list</div></div>';
+    }
+  });
 
   function priceOf(product, line) {
     if (product.type === 'weighed') {
@@ -206,14 +367,31 @@
           }).join('') + '</ul>' +
           (o.note ? '<div class="note">“' + esc(o.note) + '”</div>' : '') + '</div>';
       };
-      var unpaid = d.unpaid.length ? SF.filters.bar('topay', { search: 'Find a name or order number',
-          count: d.unpaid.length, noun: 'orders' }) +
-        d.unpaid.map(function (o) {
+      var away = d.elsewhere || [], cr = d.courier || { unpaid: [], toSend: [] };
+      var topay = d.unpaid.length + cr.unpaid.length +
+        away.filter(function (o) { return o.status === 'reserved'; }).length;
+      var finder = SF.filters.bar('topay', { search: 'Find a name or order number',
+        count: d.unpaid.length + away.length, noun: 'orders' });
+      var unpaid = finder + (d.unpaid.length ? d.unpaid.map(function (o) {
           return orderRow(o, '<button class="ok sm" onclick="SFT.payOrder(\'' + o.no + '\')">Take payment</button>');
         }).join('') +
         '<div class="empty" data-fempty="topay" style="display:none">Nobody by that name or number.</div>'
-        : '<div class="empty">Nothing outstanding — every pre-order ' +
-        (hereName ? 'for ' + hereName + ' ' : '') + 'has paid.</div>';
+        : (away.length ? '<div class="empty" data-fempty="topay" style="display:none">Nobody by that name or number.</div>' : '') +
+          '<div class="empty">Nothing outstanding — every pre-order ' +
+        (hereName ? 'for ' + hereName + ' ' : '') + 'has paid.</div>');
+      // Orders for the other markets, so none is out of sight. The money still goes to its own market.
+      var others = byMarket(away.map(function (o) {
+        return { o: o, market: { id: o.marketId, name: o.marketName, date: o.marketDate } };
+      })).map(function (g) {
+        var when = dayWords(d, g.market.date);
+        return '<div class="card"><h2>' + esc(g.market.name) + '</h2><div class="sub">' +
+          (when ? when + '. ' : '') + 'Not the market this phone is selling at.</div>' +
+          g.orders.map(function (o) {
+            return orderRow(o, o.status === 'reserved'
+              ? '<button class="ok sm" onclick="SFT.payOrder(\'' + o.no + '\')">Take payment</button>'
+              : '<button class="ghost sm" onclick="SFT.collect(\'' + o.no + '\')">Handed over</button>');
+          }).join('') + '</div>';
+      }).join('') + (cr.unpaid.length + cr.toSend.length ? courierCards(cr) : '');
       var waiting = !collect && (d.waiting || []).length
         ? '<div class="card"><h2>Paid, not handed over yet</h2>' +
           '<div class="sub">From before paying meant handing over. Tap when it is in their hands.</div>' +
@@ -226,7 +404,7 @@
       // this screen faces the customer and is for ringing up, not reporting.
       var owed = d.unpaid.reduce(function (a, o) { return a + o.total; }, 0);
       var tb = SF.tabs('till', [['sell', 'Sell'],
-                                ['topay', 'Still to pay' + (d.unpaid.length ? ' (' + d.unpaid.length + ')' : '')]]);
+                                ['topay', 'Still to pay' + (topay ? ' (' + topay + ')' : '')]]);
       return '<div class="wrap wide">' +
         SF.snap([
           figure('Pre-orders', moneyShort(t.preTotal), t.preCount + ' collected'),
@@ -235,7 +413,7 @@
         ]) +
         SF.slot('till.figures', ctx) + sellingBanner(d) + marketsToday(d) + staleMarket(d) + SF.slot('till.top', ctx) + tb.html +
         (tb.on === 'sell'
-          ? lastSaleBar() + '<div class="card"><div style="display:flex;gap:10px;align-items:center">' +
+          ? lastSaleBar() + ordersCard(d) + bakingCard(d) + '<div class="card"><div style="display:flex;gap:10px;align-items:center">' +
               '<h2 style="flex:1">Ring up a sale</h2>' +
               '<button class="ghost sm" onclick="SFT.scan()">Scan</button>' +
               SF.slot('till.actions', ctx) +
@@ -244,7 +422,7 @@
               (hereName ? '<span class="for"> for ' + hereName + '</span>' : '') + '</h2>' +
               '<div class="sub">Already put aside. Check the items with them, then tap ' +
                 '<b>Take payment</b>' + (collect ? '' : ' and hand the order over') + '.</div>' +
-              marketPicker(d) + unpaid + '</div>' + waiting) +
+              marketPicker(d) + unpaid + '</div>' + waiting + others) +
         SF.slot('till.after', ctx) +
         '<div class="foot">StallFlow · till</div></div>' + cartBar();
     }
@@ -282,8 +460,9 @@
     cart.forEach(function (l) { n[l.id] = (n[l.id] || 0) + l.units; });
     return Object.keys(n).sort().map(function (id) { return id + 'x' + Math.round(n[id] * 1000) / 1000; }).join(',');
   }
-  function dayToday() {
-    var d = new Date(), p = function (x) { return (x < 10 ? '0' : '') + x; };
+  function dayToday() { return isoDay(new Date()); }
+  function isoDay(d) {
+    var p = function (x) { return (x < 10 ? '0' : '') + x; };
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
   function alreadyRung() {
@@ -781,7 +960,7 @@
 
     /** A pre-order paying at the table: the same notes, typed amount and change as a sale. */
     payOrder: function (no) {
-      var till = SF.state.data.till, o = till && till.unpaid.filter(function (x) { return x.no === no; })[0];
+      var till = SF.state.data.till, o = till && till.unpaid.concat(till.elsewhere || []).filter(function (x) { return x.no === no; })[0];
       if (!o) return;
       payFor = { no: o.no, total: o.total, customer: o.customer };
       SFT.paySheet(o.total, esc(o.customer) + ' · ' + esc(o.no), 'Record the payment');
@@ -885,6 +1064,42 @@
       window.open('https://wa.me/' + n + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
       SF.closeSheet();
     },
+    /** The sale just rung up was a mistake: say what goes back before anything does. */
+    undo: function () {
+      if (!lastSale) return;
+      SF.openSheet('<h2>Undo the last sale?</h2>' +
+        '<div class="sub">' + money(lastSale.total) + ' \u00b7 ' + esc(lastSale.methodName) +
+          (lastSale.market ? ' \u00b7 ' + esc(lastSale.market) : '') + '</div>' +
+        '<div class="card flat" style="border:1px solid var(--rule);margin-bottom:14px">' +
+          lastSale.lines.map(function (l) {
+            return '<div class="rowitem"><div class="who"><b>' + l.qty + ' \u00d7 ' + esc(l.name) + '</b></div>' +
+              '<span class="amt">' + money(l.total) + '</span></div>';
+          }).join('') + '</div>' +
+        '<div class="notice warn" style="border-radius:10px;margin-bottom:14px;display:block;text-align:left">' +
+          'The stock goes back on the shelf and the sale comes off the takings. If they paid, give the ' +
+          'money back yourself: the app cannot do that.</div>' +
+        '<div class="row"><button class="ghost" onclick="SF.closeSheet()">Keep it</button>' +
+          '<button class="bad" id="undosale" style="flex:2" onclick="SFT.confirmUndo()">Undo the sale</button></div>');
+    },
+    confirmUndo: function () {
+      var sale = lastSale;
+      SF.closeSheet();
+      if (!sale) return;
+      lastSale = null;
+      var back = function () {
+        applySale(sale, -1);
+        var t = SF.state.data.till;
+        if (t && t.recent) t.recent = t.recent.filter(function (r) { return r.op !== sale.opId; });
+      };
+      if (SF.outbox.failed().some(function (o) { return o.opId === sale.opId; })) {
+        // The shop never took this sale: there is nothing there to undo.
+        SF.outbox.remove(sale.opId);
+        back(); SF.render();
+      } else {
+        SF.write('undoSale', { saleOp: sale.opId }, back);
+      }
+      SF.toast('Undone. The stock is back on the shelf.');
+    },
     makeLive: function (id) {
       SF.write('setActiveMarket', { marketId: id }, function () {
         var d = SF.state.data.till;
@@ -951,40 +1166,15 @@
       lastSale = { total: t.total, method: how, when: new Date(),
                    methodName: { cash: 'cash', card: 'card', eft: 'EFT' }[how],
                    market: at && at.id !== 'HOME' ? at.name : '',
+                   opId: SF.uid('sale'), marketId: till.marketId, cart: snapshot,
                    lines: snapshot.map(function (l) { return { name: l.name, qty: l.qty, unit: l.unit, total: l.total }; }) };
       SF.write('sell', { lines: lines, marketId: sellAt() || till.marketId, paid: how }, function () {
-        var till = SF.state.data.till, stock = SF.state.data.stock;
-        snapshot.forEach(function (l) {
-          [till, stock].forEach(function (d) {
-            if (!d) return;
-            if (l.type === 'package') {
-              // The box has no stock of its own: its jars come off the shelf.
-              (l.contents || []).forEach(function (c) {
-                var jar = SF.find(d.products, c.id);
-                if (!jar || c.made) return;
-                if (jar.available !== null && jar.available !== undefined) jar.available -= c.qty;
-                if (jar.onHand !== undefined) jar.onHand -= c.qty;
-              });
-              var bx = SF.find(d.products, l.id);
-              if (bx && bx.available !== null && bx.available !== undefined) bx.available = Math.max(0, bx.available - l.units);
-              return;
-            }
-            var p = SF.find(d.products, l.id);
-            if (p && p.available !== null && p.available !== undefined) p.available -= l.units;
-            if (p && p.onHand !== undefined) p.onHand -= l.units;
-          });
-        });
+        applySale(lastSale, 1);
+        var till = SF.state.data.till;
         if (till && till.recent && at && !at.date) {
-          till.recent.push({ no: '', day: dayToday(), marketId: at.id, at: at.name, key: soldKey, total: t.total });
+          till.recent.push({ no: '', day: dayToday(), marketId: at.id, at: at.name, key: soldKey, total: t.total, op: lastSale.opId });
         }
-        if (till) {
-          till.totals.takings += t.total;
-          till.totals.units += snapshot.reduce(function (a, l) { return a + l.units; }, 0);
-          till.totals.orders += 1;
-          till.totals.tillTotal += t.total;
-          till.totals.tillCount += 1;
-        }
-      });
+      }, lastSale.opId);
       SF.fire('sale.taken', { total: t.total, lines: snapshot });
 
       // She needs the change figure in front of her while she counts it out,
@@ -1018,6 +1208,9 @@
               break;
             }
           }
+          // For another market: its takings are not this screen's.
+          var e = indexOfNo(till.elsewhere, no);
+          if (e > -1) { if (handOver) till.elsewhere.splice(e, 1); else till.elsewhere[e].status = 'paid'; }
         }
         if (q) {
           for (var j = 0; j < q.unpaid.length; j++) {
@@ -1045,7 +1238,7 @@
       ['till', 'collect'].forEach(function (v) {
         var d = SF.state.data[v];
         if (!d) return;
-        [].concat(d.unpaid || [], d.waiting || [],
+        [].concat(d.unpaid || [], d.waiting || [], d.elsewhere || [],
                   d.courier ? [].concat(d.courier.unpaid, d.courier.toSend) : []).forEach(function (o) {
           if (o.no === no) order = o;
         });
@@ -1084,7 +1277,7 @@
         ['till', 'collect'].forEach(function (v) {
           var d = SF.state.data[v];
           if (!d) return;
-          var lists = [d.unpaid, d.waiting];
+          var lists = [d.unpaid, d.waiting, d.elsewhere];
           if (d.courier) lists.push(d.courier.unpaid, d.courier.toSend);
           lists.forEach(function (list) {
             if (!list) return;
@@ -1123,6 +1316,11 @@
 
     collect: function (no) {
       SF.write('markCollected', { orderNo: no }, function () {
+        var till = SF.state.data.till || {};
+        [till.waiting, till.elsewhere].forEach(function (list) {
+          var at = indexOfNo(list, no);
+          if (at > -1) list.splice(at, 1);
+        });
         var q = SF.state.data.collect;
         if (!q) return;
         for (var i = 0; i < q.waiting.length; i++) {
@@ -1140,16 +1338,18 @@
     /** Courier orders: the EFT has come in. It waits to be sent; it is never "handed over". */
     payCourier: function (no) {
       SF.write('markPaid', { orderNo: no, paid: 'eft' }, function () {
-        var c = (SF.state.data.collect || {}).courier;
-        if (!c) return;
-        var i = indexOfNo(c.unpaid, no);
-        if (i > -1) { var o = c.unpaid.splice(i, 1)[0]; o.status = 'paid'; c.toSend.push(o); }
+        ['till', 'collect'].forEach(function (v) {
+          var c = (SF.state.data[v] || {}).courier, i = c ? indexOfNo(c.unpaid, no) : -1;
+          if (i > -1) { var o = c.unpaid.splice(i, 1)[0]; o.status = 'paid'; c.toSend.push(o); }
+        });
       });
       SF.toast('Marked paid. Send it, then tap Sent.');
     },
     /** With the courier: the name, number and where it went are wiped by the server straight away. */
     sendCourier: function (no) {
       SF.write('markSent', { orderNo: no }, function () {
+        var onTill = (SF.state.data.till || {}).courier, at = onTill ? indexOfNo(onTill.toSend, no) : -1;
+        if (at > -1) onTill.toSend.splice(at, 1);
         var c = (SF.state.data.collect || {}).courier;
         if (!c) return;
         var i = indexOfNo(c.toSend, no);
@@ -1266,7 +1466,7 @@
       (cr.toSend.length ? cr.toSend.map(function (o) {
         return courierRow(o, '<button class="sm" onclick="SFT.sendCourier(\'' + o.no + '\')">Sent</button>', true);
       }).join('') : '<div class="empty">Nothing to send.</div>') + '</div>' +
-      (cr.sent.length ? '<div class="card"><h2>Sent</h2><div class="done">' + cr.sent.map(function (o) {
+      ((cr.sent || []).length ? '<div class="card"><h2>Sent</h2><div class="done">' + cr.sent.map(function (o) {
         return courierRow(o, '', false);
       }).join('') + '</div></div>' : '');
   }
