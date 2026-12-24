@@ -184,7 +184,8 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
       token = SF.mintToken('owner', 'd', 'boss@x.com');
     } else {
       SF.setPin('owner', '4321');
-      token = SF.dispatch('signIn', { pin: '4321', device: 'd' }).data.token;
+      if (opts.role) SF.setPin(opts.role, '5555');       // somebody else's phone
+      token = SF.dispatch('signIn', { pin: opts.role ? '5555' : '4321', device: 'd' }).data.token;
     }
     // Service workers off, so the routed config.js above is what the app really reads.
     // SF_DEVICE='iPhone 13' (any Playwright device name) runs every test on that
@@ -242,7 +243,7 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
         headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(out) });
     });
     await page.goto(base);
-    await page.evaluate((a) => SF.ls.set('sf.auth', a), { token, role: 'owner', user: opts.google ? 'boss@x.com' : '' });
+    await page.evaluate((a) => SF.ls.set('sf.auth', a), { token, role: opts.role || 'owner', user: opts.google ? 'boss@x.com' : '' });
     await page.goto('about:blank');                 // a real fresh open, not just a hash change
     await page.goto(base + (opts.hash || '#till'));
     await page.waitForFunction(() => window.SF && SF.state.ready);
@@ -2996,6 +2997,171 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     assert.strictEqual(String(env.SF.rows('labelinfo')[0].Ingredients), 'Makataan, sugar, lemon juice');
     await page.fill('#bkin', 'very long words '.repeat(60));
     assert.strictEqual(await page.isDisabled('#bkdl'), true, 'never prints type too small to read');
+    await env.ctx.close();
+  });
+
+  const noWide = (page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const shot = async (page, name) => {
+    if (process.env.SF_SHOT) await page.screenshot({ path: path.join(process.env.SF_SHOT, name + '.png'), fullPage: true });
+  };
+  const cashupOn = (SF) => SF.set('profile', JSON.stringify({ plugins: ['cashup'] }));
+
+  await test('Viewer: the app opens on Numbers, with no till and no controls that would be refused', async () => {
+    const env = await phone({ role: 'viewer', hash: '#till', seed: (SF) => {
+      cashupOn(SF); addFuture(SF, 'M02', 'Spring Fair', 2);
+      SF.append('expenses', { ExpenseId: 'E-001', MarketId: 'M01', Description: 'Stall', Amount: 50, Category: 'Stall', When: new Date() });
+    } });
+    const page = env.page;
+    await page.waitForSelector('#mk');
+    assert.strictEqual(await page.evaluate(() => location.hash), '#numbers');
+    assert.ok(!/Till/.test(await page.textContent('#tabs')));
+    for (const t of ['today', 'costs', 'all']) {
+      await page.evaluate((x) => SF.pickTab('numbers', x), t);
+      const txt = await page.textContent('#view');
+      assert.ok(!/Make live|Switch off|Switch on|New market|remove|Add this cost|Do the cash-up|Reopen/.test(txt), t + ': ' + txt.slice(0, 400));
+      assert.strictEqual(await page.locator('#view button:text-is("Edit")').count(), 0);
+    }
+    assert.strictEqual(env.actions.filter((a) => a === 'till' || a === 'stock').length, 0, 'asks only for what it may see');
+    await shot(page, 'viewer');
+    assert.deepStrictEqual(env.pageErrors || [], []);
+    await env.ctx.close();
+  });
+
+  await test('Opening refused by the shop says so, and does not blame the signal', async () => {
+    const env = await phone({});
+    const page = env.page;
+    env.SF.CORE_ACTIONS.boot.capability = 'nobody'; env.SF.ROLES.owner = ['sell'];
+    await page.evaluate(() => { SF.ls.del('sf.boot'); });
+    await page.goto('about:blank'); await page.goto(base + '#till');
+    await page.waitForSelector('.notice.bad, #pin');
+    assert.ok(/cannot do that/.test(await page.textContent('#view')), await page.textContent('#view'));
+    await env.ctx.close();
+  });
+
+  const biscuits = (SF) => {
+    withBoxes(SF);
+    addFuture(SF, 'M02', 'Spring Fair', 2);
+    SF.append('products', { ProductId: 'B1', Name: 'Ginger Biscuits', Variant: '300 g', Type: 'made', Category: 'Biscuits', Unit: 'each', Price: 60, Active: 'Yes', Sort: 300 });
+    SF.append('products', { ProductId: 'K9', Name: 'Tea Box', Variant: '', Type: 'package', Category: 'Gift boxes', Unit: 'each', Price: 150, Active: 'Yes', Sort: 5001,
+      Contents: JSON.stringify([{ id: 'J1', qty: 1 }, { id: 'B1', qty: 2 }]) });
+    const o = (market, phone, lines) => { const r = SF.dispatch('placeOrder', { opId: 'b' + phone, market, name: 'Test Person', phone, consent: true, lines }); if (!r.ok) throw new Error(r.message); };
+    o('home', '0821234561', [{ id: 'K9', qty: 1 }]);
+    o('M02', '0821234562', [{ id: 'B1', qty: 3 }]);
+    o('M02', '0821234563', [{ id: 'J4', qty: 1 }]);
+  };
+
+  await test('Orders waiting at any market show on the till, can be paid from there, and the baking list adds them up', async () => {
+    const env = await phone({ hash: '#till', seed: biscuits });
+    const page = env.page;
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.waitForSelector('.waitcard');
+    const card = await page.textContent('.waitcard');
+    assert.ok(/Orders waiting: 3/.test(card) && /Between markets/.test(card) && /Spring Fair/.test(card), card);
+    assert.ok(/5 × Ginger Biscuits/.test(await page.textContent('.bakecard')), await page.textContent('.bakecard'));
+    assert.ok(await noWide(page) <= 0); await shot(page, 'till-waiting');
+    await page.click('.bakecard button');
+    await page.waitForSelector('h2:has-text("Bake this many")');
+    const list = await page.textContent('#view');
+    assert.ok(/Ginger Biscuits 300 g5/.test(list) && /in Tea Box/.test(list), list);
+    assert.ok(!/Fig/.test(list), 'jars are not baked');
+    assert.ok(await noWide(page) <= 0); await shot(page, 'baking');
+    await page.evaluate(() => { SF.go('till'); }); await page.waitForSelector('.waitcard');
+    await page.click('.waitcard button');
+    await page.waitForSelector('.card:has(h2:has-text("Spring Fair")) .porder');
+    assert.ok(/Still to pay \(3\)/.test(await page.textContent('.stabs')));
+    assert.ok(await noWide(page) <= 0); await shot(page, 'topay');
+    await page.locator('.card:has(h2:has-text("Between markets")) button:has-text("Take payment")').first().click();
+    await page.click('#pw-card'); await page.click('#doSale');
+    await page.waitForFunction(() => !SF.outbox.pending().length && !SF.state.syncing);
+    assert.strictEqual(env.SF.orders().filter((o) => o.marketId === 'HOME')[0].status, 'collected');
+    assert.strictEqual(await page.evaluate(() => SF.state.data.till.elsewhere.length), 2);
+    assert.strictEqual(await page.evaluate(() => SF.state.data.till.totals.takings), 0, 'not this market\'s money');
+    await page.evaluate(() => SF.pickTab('till', 'sell'));
+    assert.ok(/3 × Ginger/.test(await page.textContent('.bakecard')), 'handed over, so no longer to bake');
+    assert.deepStrictEqual(env.pageErrors || [], []);
+    await env.ctx.close();
+  });
+
+  await test('With Collect off, a courier order is still seen and can be finished from the till', async () => {
+    const env = await phone({ hash: '#till', seed: (SF) => {
+      withBoxes(SF); courierOn(SF);
+      const r = SF.dispatch('placeOrder', { opId: 'c', market: 'home', name: 'Test Person', phone: '0821234561', consent: true,
+        delivery: { mode: 'locker', where: 'Test Mall locker' }, lines: [{ id: 'P01', qty: 3 }] });
+      if (!r.ok) throw new Error(r.message);
+    } });
+    const page = env.page;
+    await page.waitForSelector('.waitcard');
+    assert.ok(/By courier/.test(await page.textContent('.waitcard')));
+    await page.click('.waitcard button');
+    await page.click('button:text-is("Paid")');
+    await page.waitForSelector('button:text-is("Sent")');
+    await page.waitForFunction(() => !SF.outbox.pending().length && !SF.state.syncing);
+    await page.click('button:text-is("Sent")');
+    await page.waitForFunction(() => !SF.outbox.pending().length && !SF.state.syncing);
+    assert.strictEqual(env.SF.orders()[0].status, 'collected');
+    assert.strictEqual(env.SF.orders()[0].phone, '');
+    await env.ctx.close();
+  });
+
+  await test('Undo the last sale: stock and takings come back, also when the sale was made with no signal', async () => {
+    const env = await phone({ hash: '#till', seed: withBoxes });
+    const page = env.page;
+    await page.setViewportSize({ width: 320, height: 640 });
+    const ring = async () => {
+      await page.evaluate(() => { SF.ls.set('sf.tillcat', 'Gift boxes'); SF.render(); });
+      await page.click('#tilesbox .tile:has-text("Duo Box")');
+      await openBasket(page);
+      await page.click('#basketbody button:has-text("Take payment")');
+      await page.click('.sheet button:has-text("Exact")'); await page.click('#doSale');
+      await page.waitForSelector('.lastsale');
+    };
+    const seen = () => page.evaluate(() => { const t = SF.state.data.till; return [t.totals.takings, t.totals.tillCount, SF.find(t.products, 'J1').available, SF.find(t.products, 'K3').available].join(); });
+    const before = await seen();
+    await ring();
+    assert.notStrictEqual(await seen(), before);
+    assert.ok(await noWide(page) <= 0); await shot(page, 'lastsale');
+    await page.click('.lastsale button:has-text("Undo")');
+    assert.ok(/Duo Box/.test(await page.textContent('.sheet'))); await shot(page, 'undo');
+    await page.click('#undosale');
+    assert.strictEqual(await page.locator('.lastsale').count(), 0);
+    assert.strictEqual(await seen(), before, 'back on screen at once');
+    await page.waitForFunction(() => !SF.outbox.pending().length && !SF.state.syncing);
+    assert.strictEqual(env.SF.onHand().J1, 3);
+    env.offline = true;
+    await ring(); await page.click('.lastsale button:has-text("Undo")'); await page.click('#undosale');
+    assert.strictEqual(await page.evaluate(() => SF.outbox.pending().length), 2);
+    env.offline = false;
+    await page.evaluate(() => SF.sync());
+    await page.waitForFunction(() => !SF.outbox.pending().length && !SF.state.syncing);
+    assert.strictEqual(await page.evaluate(() => SF.outbox.failed().length), 0);
+    assert.strictEqual(env.SF.onHand().J1, 3);
+    assert.ok(env.SF.orders().every((o) => o.status === 'cancelled'));
+    await env.ctx.close();
+  });
+
+  await test('A helper counts the tin from the till, sees card and EFT apart, and the owner sees the result', async () => {
+    const env = await phone({ role: 'cashier', hash: '#till', seed: (SF) => {
+      cashupOn(SF);
+      [['cash', 2], ['card', 1], ['eft', 1]].forEach((x) => SF.CORE_ACTIONS.sell.fn({ marketId: 'M01', paid: x[0], lines: [{ id: 'P01', qty: x[1] }] }, {}));
+    } });
+    const page = env.page;
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.click('button:has-text("Count the tin")');
+    await page.waitForSelector('#cuc');
+    const box = await page.textContent('#cubox');
+    assert.ok(/Cash takenR 140/.test(box) && /Card, not in the tinR 70/.test(box) && /EFT, not in the tinR 70/.test(box), box);
+    assert.ok(await noWide(page) <= 0); await shot(page, 'cashup');
+    await page.fill('#cuc', '300'); await page.fill('#cun', 'gave change');
+    await page.click('button:has-text("Record the cash-up")');
+    await page.waitForFunction(() => /is cashed up and closed/.test(document.querySelector('#cubox').textContent));
+    await page.evaluate((a) => { SF.ls.set('sf.auth', a); SF.ls.del('sf.boot'); },
+      { token: env.SF.dispatch('signIn', { pin: '4321', device: 'o' }).data.token, role: 'owner', user: '' });
+    await page.goto('about:blank'); await page.goto(base + '#numbers');
+    await page.waitForSelector('h2:has-text("The tin was counted")');
+    const n = await page.textContent('#view');
+    assert.ok(/by the helper/.test(n) && /Short byR 40/.test(n) && /gave change/.test(n), n);
+    assert.ok(await noWide(page) <= 0); await shot(page, 'owner-sees');
+    assert.deepStrictEqual(env.pageErrors || [], []);
     await env.ctx.close();
   });
 

@@ -57,6 +57,14 @@ key should move to that account too.
 - **Collect** has the same "Selling at" picker as the till, so each phone sees
   the orders for the market it is at.
 
+- **Till:** one bar lists the orders waiting at every market, between markets and by courier; Still to pay
+  takes the money for any of them, filed under the order's own market. **Undo** beside Send receipt
+  takes back the last sale rung up on that phone.
+- **More › Baking list** (and a bar on the till): made-to-order items for all orders waiting, gift boxes included.
+- **A cashier can count the tin** (More › Cash-up, or the bottom of the till). It shows card and EFT beside
+  cash. Numbers shows the result for that market. **A viewer** opens straight onto Numbers.
+- The how-to videos for the till, the cash-up and Numbers were made before these changes.
+
 - The order page shows gift boxes first, has its own link preview, and shows product photos once
   there are any in `stalls/<slug>/photos/`.
 - **More › Specials list**: customers who ticked the optional specials box when ordering.

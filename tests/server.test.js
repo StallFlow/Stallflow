@@ -2287,5 +2287,112 @@ test('the November tidy-up: past markets cashed up with no made-up count, M04 ar
   assert.strictEqual(SF.CORE_ACTIONS.reopenMarket.fn({ id: 'M02' }, {}).ok, true, 'and it can be reopened');
 });
 
+/* ---------- six fixes from the role review ---------- */
+
+const as = (SF, role, pin) => { SF.setPin(role, pin); return SF.dispatch('signIn', { pin, device: role }).data.token; };
+
+test('removing a cost removes the one that was tapped, and its id is never given out again', () => {
+  const { SF } = shop(day(3));
+  const tok = ownerTok(SF);
+  const add = (d, a) => SF.dispatch('addExpense', { token: tok, opId: 'e' + d, marketId: 'M01', description: d, amount: a }).id;
+  const names = () => SF.rows('expenses').map((x) => x.Description).join();
+  const stall = add('Stall', 100); add('Petrol', 50); const bags = add('Bags', 20);
+  SF.dispatch('deleteExpense', { token: tok, opId: 'd1', expenseId: stall });
+  const fresh = add('New', 30);
+  assert.notStrictEqual(fresh, bags);
+  SF.dispatch('deleteExpense', { token: tok, opId: 'd2', expenseId: fresh });
+  assert.strictEqual(names(), 'Petrol,Bags');
+  assert.notStrictEqual(add('Again', 5), fresh, 'the newest one was removed, and its id is not reused');
+});
+
+test('costs that already share an id get their own, and an old list on a phone cannot remove the wrong one', () => {
+  const { SF } = shop(day(3));
+  const tok = ownerTok(SF);
+  [['E-002', 'Petrol', 50], ['E-003', 'Bags', 20], ['E-003', 'New', 30]].forEach((x) =>
+    SF.append('expenses', { ExpenseId: x[0], MarketId: 'M01', Description: x[1], Amount: x[2], Category: 'Other', When: new Date() }));
+  const del = (opId, d, a) => SF.dispatch('deleteExpense', { token: tok, opId, expenseId: 'E-003', description: d, amount: a });
+  SF.set('schemaVersion', 14); SF.migrate();
+  assert.strictEqual(SF.rows('expenses').map((x) => x.ExpenseId).join(), 'E-002,E-003,E-004');
+  assert.strictEqual(del('d1', 'New', 30).ok, false, 'E-003 is Bags now, so an old list naming New touches nothing');
+  assert.strictEqual(SF.rows('expenses').length, 3);
+  assert.strictEqual(del('d2', 'Bags', 20).ok, true);
+  assert.strictEqual(SF.rows('expenses').map((x) => x.Description).join(), 'Petrol,New');
+});
+
+test('every role can open the app; a viewer still cannot sell, undo or count the tin', () => {
+  const { SF } = shop(day(3));
+  ownerTok(SF);
+  SF.set('profile', JSON.stringify({ plugins: ['cashup'] }));
+  ['manager', 'cashier', 'viewer'].forEach((r, i) => {
+    const b = SF.dispatch('boot', { token: as(SF, r, '555' + i) });
+    assert.strictEqual(b.ok, true, r + ': ' + b.message);
+    assert.strictEqual(b.data.me.role, r);
+  });
+  const v = as(SF, 'viewer', '6666');
+  ['till', 'sell', 'undoSale', 'cashup.expected', 'cashup.record'].forEach((a, i) =>
+    assert.strictEqual(SF.dispatch(a, { token: v, opId: 'v' + i, counted: 1 }).code, 'forbidden', a));
+});
+
+test('the till lists orders for every other market, without phone numbers, and drops them when paid', () => {
+  const { SF, tok } = markets3();
+  SF.set('homeOrders', 'yes');
+  order(SF, { market: 'M01' });
+  const away = order(SF, { market: 'M02', phone: '083 123 4567' }).orderNo;
+  const home = order(SF, { market: 'home', phone: '084 123 4567' }).orderNo;
+  const till = (m) => SF.dispatch('till', { token: tok, marketId: m }).data;
+  const t = till('M01');
+  assert.strictEqual(t.unpaid.length, 1);
+  assert.strictEqual(t.elsewhere.map((o) => o.no).join(), [away, home].join());
+  assert.strictEqual(t.elsewhere[0].marketName, 'Monument Primary');
+  assert.strictEqual(t.elsewhere[1].marketName, 'Between markets');
+  assert.ok(!/083|084|phone/.test(JSON.stringify(t.elsewhere)));
+  assert.strictEqual(till('M02').elsewhere.length, 2, 'seen from the other market, the first one is elsewhere');
+  SF.dispatch('markPaid', { token: tok, opId: 'pay', orderNo: away, paid: 'cash' });
+  assert.strictEqual(till('M01').elsewhere.length, 1);
+  assert.strictEqual(till('M02').totals.takings, 70, 'the money is filed under its own market');
+  assert.strictEqual(till('M01').totals.takings, 0);
+});
+
+test('undoing a sale puts the stock and the money back, once, and only while it may', () => {
+  const { SF } = shop(day(0));
+  const tok = ownerTok(SF);
+  const sell = (id) => SF.dispatch('sell', { token: tok, opId: id, marketId: 'M01', lines: [{ id: 'P01', qty: 2 }] });
+  const undo = (saleOp, opId) => SF.dispatch('undoSale', { token: tok, opId, saleOp });
+  const no = sell('s1').orderNo;
+  assert.strictEqual(SF.onHand().P01, 8);
+  assert.strictEqual(undo('s1', 'u1').orderNo, no);
+  assert.strictEqual(undo('s1', 'u1').ok, true, 'sent twice');
+  assert.strictEqual(undo('s1', 'u2').ok, true, 'asked twice');
+  assert.strictEqual(SF.onHand().P01, 10, 'back once');
+  assert.strictEqual(SF.dispatch('till', { token: tok }).data.totals.takings, 0);
+  assert.strictEqual(undo('never', 'u3').ok, false);
+  assert.strictEqual(undo('', 'u4').ok, false);
+  SF.append('ops', { OpId: 'x1', When: new Date(), Action: 'placeOrder', Result: JSON.stringify({ ok: true, orderNo: sell('s2').orderNo }) });
+  assert.strictEqual(undo('x1', 'u5').ok, false, 'only a till sale');
+  SF.setCell('orders', SF.findOrder(sell('s3').orderNo).row, 'When', new Date(Date.now() - 2 * 864e5));
+  assert.ok(/today/.test(undo('s3', 'u6').message));
+  SF.rows('markets').forEach((m) => SF.setCell('markets', m._row, 'Status', SF.CASHED));
+  assert.ok(/cashed up/.test(undo('s2', 'u7').message));
+  assert.strictEqual(SF.onHand().P01, 6, 's2 and s3 still stand');
+});
+
+test('a helper counts the tin: cash, card and EFT apart, and the owner sees the result on Numbers', () => {
+  const { SF } = shop(day(0));
+  const tok = ownerTok(SF), helper = as(SF, 'cashier', '5555');
+  SF.set('profile', JSON.stringify({ plugins: ['cashup'] }));
+  [['cash', 2], ['card', 1], ['eft', 3]].forEach((x) =>
+    SF.dispatch('sell', { token: helper, opId: x[0], marketId: 'M01', paid: x[0], lines: [{ id: 'P01', qty: x[1] }] }));
+  const e = SF.dispatch('cashup.expected', { token: helper, opId: 'x' });
+  assert.strictEqual([e.cash, e.card, e.eft, e.other].join(), '140,70,210,280');
+  assert.strictEqual(SF.dispatch('dashboard', { token: tok, marketId: 'M01' }).data.cashup, undefined);
+  const r = SF.dispatch('cashup.record', { token: helper, opId: 'r', marketId: 'M01', counted: e.expectedInTin - 30, note: 'change' });
+  assert.strictEqual(r.ok, true, r.message);
+  const c = SF.dispatch('dashboard', { token: tok, marketId: 'M01' }).data.cashup;
+  assert.strictEqual(c.difference, -30);
+  assert.strictEqual(c.note, 'change');
+  assert.ok(/^cashier@/.test(c.by));
+  assert.strictEqual(SF.dispatch('dashboard', { token: tok, marketId: 'HOME' }).data.cashup, undefined, 'only at its own market');
+});
+
 console.log(failures ? '\n' + failures + ' failed' : '\nall passed');
 process.exit(failures ? 1 : 0);

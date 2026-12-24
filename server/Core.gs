@@ -18,7 +18,7 @@
 var SF = SF || {};
 
 SF.VERSION = '2.0.0';
-SF.SCHEMA = 14;                       // bump when SHEETS changes; see MIGRATIONS
+SF.SCHEMA = 15;                       // bump when SHEETS changes; see MIGRATIONS
 SF.TZ = 'Africa/Johannesburg';
 
 /* =========================================================================
@@ -637,6 +637,16 @@ SF.MIGRATIONS = [
     } },
   { to: 14, what: 'Add the Specials list and the Labelinfo tab (ingredients for back labels)', run: function () {
       SF.sheet('specials'); SF.sheet('labelinfo');
+    } },
+  { to: 15, what: 'Give every cost an id of its own', run: function () {
+      // Ids used to come from the row count, so removing a cost let the next one share an id,
+      // and removing that one took the wrong row. The first keeps its id; the later ones move on.
+      var seen = {};
+      SF.rows('expenses').forEach(function (x) {
+        var id = String(x.ExpenseId);
+        if (id && !seen[id]) { seen[id] = true; return; }
+        SF.setCell('expenses', x._row, 'ExpenseId', SF.nextExpenseId());
+      });
     } }
 ];
 

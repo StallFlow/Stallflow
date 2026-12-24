@@ -200,28 +200,41 @@ SF.definePlugin({
     { key: 'tolerance', label: 'Difference to accept without a note', type: 'number', default: 20 }
   ],
 
+  filters: {
+    // Numbers shows how the tin counted at the market on screen, whoever did the counting.
+    'dashboard': function (d, ctx) {
+      var last = SF.rows('cashups').filter(function (r) { return String(r.MarketId) === ctx.marketId; }).pop();
+      if (last) d.cashup = SF.cashupLine(last);
+      return d;
+    }
+  },
+
   actions: {
     'cashup.expected': function (p) {
       var market = SF.cashupMarket(p);
-      var cash = 0, other = 0;
+      var cash = 0, card = 0, eft = 0, other = 0, names = {};
+      SF.markets().forEach(function (m) { names[m.id] = m.name; });
       SF.orders().forEach(function (o) {
         if (o.marketId !== market) return;
         if (o.status !== 'paid' && o.status !== 'collected') return;
         // Card and EFT never reach the tin. A payments plugin may still say otherwise.
         var method = SF.filter('order.method', o.paid, { orderNo: o.no });
-        if (method === 'cash') cash += o.total; else other += o.total;
+        if (method === 'cash') { cash += o.total; return; }
+        other += o.total;
+        if (method === 'card') card += o.total;
+        if (method === 'eft') eft += o.total;
       });
       var s = SF.pluginSettings('cashup');
       var mk = SF.markets().filter(function (m) { return m.id === market; })[0];
       return { ok: true, marketId: market, marketName: mk ? mk.name : market,
-               done: !!mk && mk.status === SF.CASHED, cash: cash, other: other,
+               done: !!mk && mk.status === SF.CASHED, cash: cash, other: other, card: card, eft: eft,
                float: Number(s.float) || 0,
                expectedInTin: cash + (Number(s.float) || 0),
                tolerance: Number(s.tolerance) || 0,
                history: SF.rows('cashups').slice(-5).reverse().map(function (r) {
-                 return { id: String(r.CashupId), marketId: String(r.MarketId),
-                          expected: SF.num(r.Expected), counted: SF.num(r.Counted),
-                          difference: SF.num(r.Difference), by: String(r.By) };
+                 var line = SF.cashupLine(r);
+                 line.marketName = names[line.marketId] || line.marketId;
+                 return line;
                }) };
     },
 
@@ -265,6 +278,14 @@ SF.definePlugin({
     }
   }
 });
+
+/** One finished cash-up as the app shows it. */
+SF.cashupLine = function (r) {
+  return { id: String(r.CashupId), marketId: String(r.MarketId),
+           day: r.When instanceof Date ? SF.dayOf(r.When.getTime()) : '',
+           expected: SF.num(r.Expected), counted: SF.num(r.Counted), difference: SF.num(r.Difference),
+           by: String(r.By), note: String(r.Note || '') };
+};
 
 /** The market a cash-up is for: the one the phone is selling at, else the live one. Never HOME. */
 SF.cashupMarket = function (p) {

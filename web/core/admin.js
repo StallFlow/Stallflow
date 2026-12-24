@@ -21,6 +21,7 @@
     id: 'numbers', title: 'Numbers', cap: 'reports',
     render: function (ctx) {
       var d = ctx.data, s = d.summary, v = SF.state.vocab;
+      var runs = SF.can('settings');       // a viewer reads the numbers; the controls are not theirs
       var on = d.preordersOn !== undefined ? d.preordersOn : d.preordersOpen;
       var opts = d.markets.filter(function (m) { return !m.archived || m.id === d.marketId; }).map(function (m) {
         return '<option value="' + m.id + '"' + (m.id === d.marketId ? ' selected' : '') +
@@ -29,7 +30,7 @@
       }).join('') || '<option>No markets yet</option>';
 
       var tb = SF.tabs('numbers', [['today', 'This market'], ['costs', 'Costs'],
-                                   ['all', 'All markets'], ['new', 'New market']]);
+                                   ['all', 'All markets']].concat(runs ? [['new', 'New market']] : []));
       return '<div class="wrap wide">' +
         SF.snap([
           figure('Taken', moneyShort(s.revenue), s.orders + ' sales', true),
@@ -40,19 +41,19 @@
         '<div class="card flat" style="padding:12px"><div class="row" style="align-items:flex-end">' +
           '<div class="field" style="margin:0;flex:2"><label for="mk">Market</label>' +
             '<select id="mk" onchange="SFA.pickMarket(this.value)">' + opts + '</select></div>' +
-          '<div style="flex:none"><button class="ghost" onclick="SFA.makeLive()">Make live</button></div>' +
+          (runs ? '<div style="flex:none"><button class="ghost" onclick="SFA.makeLive()">Make live</button></div>' : '') +
         '</div></div>' +
 
         '<div class="toggle"><div><div class="t">Pre-orders are ' +
           (on ? 'on' : 'off') + '</div><div class="s">' +
           (on ? 'Every market takes orders on its own page until its day.'
               : 'Every order page turns people away politely.') + '</div></div>' +
-          '<button class="' + (on ? 'bad' : 'ok') + ' sm" onclick="SFA.togglePre(' +
-          (on ? 'false' : 'true') + ')">' + (on ? 'Switch off' : 'Switch on') + '</button></div>' +
+          (runs ? '<button class="' + (on ? 'bad' : 'ok') + ' sm" onclick="SFA.togglePre(' +
+          (on ? 'false' : 'true') + ')">' + (on ? 'Switch off' : 'Switch on') + '</button>' : '') + '</div>' +
         (d.marketPassed ? '<div class="notice warn" style="border-radius:10px;margin-bottom:14px">' +
           'The live market has been and gone. Customers on your usual link now choose from your ' +
-          'other markets. Make the next one live when you are ready.</div>' : '') +
-        (d.summary.outstanding > 0 ? '<button class="ghost block" style="margin-bottom:14px" ' +
+          'other markets.' + (runs ? ' Make the next one live when you are ready.' : '') + '</div>' : '') +
+        (runs && d.summary.outstanding > 0 ? '<button class="ghost block" style="margin-bottom:14px" ' +
           'onclick="SFA.askRelease()">Release unpaid reservations (' +
           moneyShort(d.summary.outstanding) + ')</button>' : '') +
 
@@ -122,9 +123,9 @@
       '<div class="row" style="margin-top:8px">' +
         '<button class="ghost" onclick="SFA.shareLink(\'' + id + '\')">Share</button>' +
         '<button class="ghost" onclick="SFA.copyLink(\'' + id + '\')">Copy link</button>' +
-        '<button class="ghost" onclick="SFA.openPoster(\'' + id + '\')">Poster</button>' +
+        (SF.can('labels') ? '<button class="ghost" onclick="SFA.openPoster(\'' + id + '\')">Poster</button>' : '') +
       '</div>' +
-      (home ? '<div class="toggle" style="margin:12px 0 0"><div><div class="t">Orders between markets ' +
+      (home && SF.can('settings') ? '<div class="toggle" style="margin:12px 0 0"><div><div class="t">Orders between markets ' +
         (d.homeOrders ? 'on' : 'off') + '</div><div class="s">For friends, family and WhatsApp ' +
         'orders when there is no market.</div></div><button class="' + (d.homeOrders ? 'bad' : 'ok') +
         ' sm" onclick="SFA.toggleHome(' + (d.homeOrders ? 'false' : 'true') + ')">' +
@@ -194,14 +195,14 @@
         '<span>' + esc(x.category) + '</span></div>' +
         '<span class="amt">' + money(x.amount) + '</span>' +
         (String(x.id).indexOf('new-') === 0 ? '<span class="muted small">Saving\u2026</span>'
-          : '<button class="quiet" onclick="SFA.dropExpense(\'' + x.id + '\')">remove</button>') + '</div>';
+          : !SF.can('expenses') ? '' : '<button class="quiet" onclick="SFA.dropExpense(\'' + x.id + '\')">remove</button>') + '</div>';
     }).join('') + '<div class="empty" data-fempty="costs" style="display:none">No cost matches.</div>'
       : '<div class="empty">Nothing yet. Stall fee, petrol, a gazebo — whatever it ' +
       'costs to be there.</div>';
 
     return '<div class="card"><h2>What it costs to be there</h2>' +
       '<div class="sub">Costs that happen whether you sell one thing or a hundred.</div>' +
-      rows + '<div class="hr"></div>' +
+      rows + (!SF.can('expenses') ? '</div>' : '<div class="hr"></div>' +
       '<div class="row"><div class="field" style="flex:2;margin:0"><label for="ed">What for</label>' +
         '<input id="ed" placeholder="Stall fee"></div>' +
         '<div class="field" style="margin:0"><label for="ea">Amount</label>' +
@@ -210,7 +211,7 @@
         '<select id="ec"><option>Stall</option><option>Travel</option><option>Setup</option>' +
         '<option>Packaging</option><option>Marketing</option><option>Other</option></select></div>' +
       '<button class="ghost block" onclick="SFA.addExpense()">Add this cost</button>' +
-      petrolHelper() + '</div>';
+      petrolHelper() + '</div>');
   }
 
   /** Petrol from km: works out a trip's petrol at KM_PER_LITRE and fills the cost form above,
@@ -293,12 +294,12 @@
         (arch ? ' <span class="tag">Archived</span>' : '') +
         (h.location ? '<div class="muted small">' + esc(h.location) + '</div>' : '') +
         preState(d, h, when) +
-        (h.cashed && !arch ? '<div class="muted small">Cashed up \u00b7 <button class="quiet" style="padding:4px 0;min-height:36px;text-decoration:underline" ' +
-          'data-id="' + esc(h.id) + '" onclick="SFA.reopenMarket(this.getAttribute(\'data-id\'))">Reopen</button></div>' : '') +
+        (h.cashed && !arch ? '<div class="muted small">Cashed up' + (!SF.can('settings') ? '</div>' : ' \u00b7 <button class="quiet" style="padding:4px 0;min-height:36px;text-decoration:underline" ' +
+          'data-id="' + esc(h.id) + '" onclick="SFA.reopenMarket(this.getAttribute(\'data-id\'))">Reopen</button></div>') : '') +
         '<div>' +
         (when === 'past' || h.cashed || arch || h.orders === false ? '' : '<button ' + link +
           'data-id="' + esc(h.id) + '" onclick="SFA.shareMarket(this.getAttribute(\'data-id\'))">Share the order form</button>') +
-        (h.id === 'HOME' || h.pending ? '' : '<button ' + link + 'data-id="' + esc(h.id) +
+        (h.id === 'HOME' || h.pending || !SF.can('settings') ? '' : '<button ' + link + 'data-id="' + esc(h.id) +
           '" onclick="SFA.editMarket(this.getAttribute(\'data-id\'))">Edit</button>') +
         '</div></td><td class="mkdate">' + esc(h.date || '—') + '</td>' +
         '<td class="r" data-l="' + esc(v.units) + '">' + qty(h.units, 'each') + '</td>' +
@@ -795,7 +796,7 @@
   var ROLE_HELP = {
     owner: 'Everything, including adding people. This is an admin.',
     manager: 'Selling, stock, prices, costs and the numbers.',
-    cashier: 'Selling and handing over orders.',
+    cashier: 'Selling, handing over orders and counting the tin at the end of the day.',
     viewer: 'Sees the numbers only.'
   };
 
@@ -913,6 +914,7 @@
     setActiveMarket: 'Changing the live market', setPreordersOpen: 'Opening or closing pre-orders',
     setHomeOrders: 'Orders between markets', setCollectStep: 'The Collect screen',
     saveLabelLook: 'The label look',
+    undoSale: 'Undoing a sale', cancelOrder: 'Cancelling an order',
     reopenMarket: 'Reopening a market', 'cashup.record': 'A cash-up',
     saveCourier: 'Courier to you', markSent: 'Sending an order by courier',
     editMarket: 'Changing a market', setMarketOrders: 'Pre-orders for one market',
@@ -1419,10 +1421,9 @@
       SF.toast('Check it, then tap Add this cost');
     },
     dropExpense: function (id) {
-      SF.write('deleteExpense', { expenseId: id }, function () {
-        var d = SF.state.data.numbers;
-        if (!d || !d.expenses) return;
-        var x = SF.find(d.expenses, id);
+      var d = SF.state.data.numbers, x = d && d.expenses ? SF.find(d.expenses, id) : null;
+      // What it is goes with the id, so the shop never removes a different cost than the one tapped.
+      SF.write('deleteExpense', x ? { expenseId: id, description: x.description, amount: x.amount } : { expenseId: id }, function () {
         if (!x) return;
         d.expenses = d.expenses.filter(function (e) { return e !== x; });
         if (d.summary) { d.summary.expenses -= x.amount; d.summary.profit += x.amount; }
