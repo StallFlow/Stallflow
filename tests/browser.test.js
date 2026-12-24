@@ -2753,7 +2753,7 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     assert.strictEqual(await page.inputValue('#nm'), 'Anna Bester', 'what was typed is kept');
     assert.strictEqual(await page.isChecked('input[value="locker"]'), true);
     await page.check('input[value="collect"]');
-    assert.ok(/Reserve/.test(await page.textContent('#go')));
+    assert.ok(/pay when you collect/.test(await page.textContent('#go')));
     assert.strictEqual(await page.isVisible('#cw'), false);
     const market = await customer(env, '?m=M02');
     await plusJars(market, 3);
@@ -2925,6 +2925,77 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     await page.waitForSelector('#boxsheet select');
     const wide = (pg) => pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok((await wide(page)) <= 0, 'wider than the phone by ' + await wide(page));
+    await env.ctx.close();
+  });
+
+  await test('Order page: gift boxes first, the right words between markets, and ticks survive a redraw', async () => {
+    const env = await phone({ hash: '#till', seed: withBoxes });
+    const page = await customer(env, '?m=home');
+    assert.strictEqual(await page.locator('.catgroup').first().getAttribute('data-cat'), 'Gift boxes');
+    const add = page.locator('.stepper button[aria-label^="More"]').first();
+    await add.click();
+    assert.ok(/pay when you collect/.test(await page.textContent('#go')));
+    assert.ok(!/at the (stall|table)/.test(await page.textContent('#app')), 'no stall to pay at between markets');
+    assert.strictEqual(await page.isChecked('#sp'), false, 'never ticked for them');
+    await page.check('#cs'); await page.check('#sp');
+    await add.click();
+    assert.ok(await page.isChecked('#cs') && await page.isChecked('#sp'));
+    await page.fill('#nm', 'Anna Bester'); await page.fill('#ph', '082 555 0101');
+    await page.click('#go'); await page.waitForSelector('.done');
+    assert.strictEqual(env.SF.rows('specials').length, 1);
+    await env.page.evaluate(() => SF.go('specials'));
+    await env.page.waitForSelector('#specialsbox .rowitem');
+    await env.page.click('#specialsbox button:has-text("Take off")');
+    await env.page.waitForFunction(() => !SF.outbox.pending().length);
+    assert.strictEqual(String(env.SF.rows('specials')[0].Phone), '');
+    await env.ctx.close();
+  });
+
+  await test('Till: the same sale under a regular buyer is asked about first, and can still go through', async () => {
+    const env = await phone({ hash: '#till', seed: (SF) => {
+      withBoxes(SF);
+      SF.append('markets', { MarketId: 'M30', Name: 'Regular buyer', Date: '', Status: 'planned' });
+      SF.CORE_ACTIONS.sell.fn({ marketId: 'home', paid: 'eft', lines: [{ id: 'K3', qty: 1 }] }, {});
+    } });
+    const page = env.page;
+    const till = () => env.sheets.Orders.rows.slice(1).filter((r) => r[3] === 'till').length;
+    await page.waitForFunction(() => SF.state.data.till);
+    await page.evaluate(() => SFT.sellAt('M30'));
+    await page.waitForFunction(() => (SF.sellingAt() || {}).id === 'M30');
+    await page.evaluate(() => { SF.ls.set('sf.tillcat', 'Gift boxes'); SF.render(); });
+    await page.click('#tilesbox .tile:has-text("Duo Box")');
+    await openBasket(page);
+    await page.click('#basketbody button:has-text("Take payment")');
+    await page.click('.sheet button:has-text("Exact")');
+    await page.click('#doSale');
+    await page.waitForSelector('#newsale');
+    assert.ok(/Between markets/.test(await page.textContent('.sheet')));
+    assert.strictEqual(till(), 1, 'nothing rung up yet');
+    await page.click('#newsale');
+    await page.waitForFunction(() => !SF.outbox.pending().length && !SF.state.syncing);
+    assert.strictEqual(till(), 2);
+    await env.ctx.close();
+  });
+
+  await test('Back label: drawn from the words typed, says what is missing, kept for next time, fits 320 px', async () => {
+    const env = await phone({ hash: '#labels', seed: withBoxes });
+    const page = env.page;
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.waitForSelector('.pick button:has-text("Back")');
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0);
+    await page.locator('.pick:has(#c-J1) button:has-text("Back")').click();
+    assert.ok(/Still to fill in: ingredients/.test(await page.textContent('#bknote')));
+    await page.fill('#bkin', 'Makataan, sugar, lemon juice'); await page.fill('#bkal', 'None');
+    await page.fill('#bkmd', '2026-08-31'); await page.fill('#bkmo', '6');
+    await page.fill('#bkmk', 'The stall, 1 Main Street'); await page.fill('#bkor', 'Product of South Africa');
+    assert.ok(/Everything is filled in/.test(await page.textContent('#bknote')), await page.textContent('#bknote'));
+    assert.strictEqual(await page.isDisabled('#bkdl'), false);
+    if (process.env.SHOT) await page.locator('#bkprev').screenshot({ path: process.env.SHOT });
+    await page.click('.sheet button:has-text("Save the words")');
+    await page.waitForFunction(() => !SF.outbox.pending().length);
+    assert.strictEqual(String(env.SF.rows('labelinfo')[0].Ingredients), 'Makataan, sugar, lemon juice');
+    await page.fill('#bkin', 'very long words '.repeat(60));
+    assert.strictEqual(await page.isDisabled('#bkdl'), true, 'never prints type too small to read');
     await env.ctx.close();
   });
 

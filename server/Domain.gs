@@ -442,6 +442,9 @@ SF.markets = function () {
                location: '', status: 'ongoing', note: '', orders: true, archived: false }]);
 };
 
+/** The day (South African time) of a moment in milliseconds: yyyy-mm-dd, or '' when there is none. */
+SF.dayOf = function (ms) { return ms ? Utilities.formatDate(new Date(ms), SF.TZ, 'yyyy-MM-dd') : ''; };
+
 SF.today = function () { return Utilities.formatDate(new Date(), SF.TZ, 'yyyy-MM-dd'); };
 
 /** The live market has a date and it is already behind us. */
@@ -564,6 +567,59 @@ SF.purgeCustomers = function () {
   if (n) SF.audit({ role: 'system' }, 'purgeCustomers', '', n + ' orders', 'ok');
   return n;
 };
+
+/* =========================================================================
+   3a. SPECIALS LIST
+   -------------------------------------------------------------------------
+   Customers who ticked "tell me about specials" on the order page. A consent of
+   its own (POPIA): optional, never ticked for them, and kept apart from the order,
+   whose details are still wiped after the market. Removing someone blanks their
+   name and number at once. Never in a backup, the audit trail or a connector.
+   ========================================================================= */
+
+SF.phoneKey = function (v) {
+  var d = String(v || '').replace(/\D/g, '');
+  return /^27\d{9}$/.test(d) ? '0' + d.slice(2) : d;
+};
+
+SF.specialsText = function () {
+  var t = String(SF.get('specialsText',
+    'Optional: tell me about specials and gift boxes on WhatsApp now and then. ' +
+    'We keep your name and number for this until you ask us to stop.'));
+  return t.toLowerCase() === 'no' ? '' : t;
+};
+
+/** Someone ticked the box: add them once, or note the newer consent. */
+SF.addToSpecials = function (name, phone) {
+  var key = SF.phoneKey(phone), rows = SF.rows('specials'), hit = null;
+  rows.forEach(function (r) { if (String(r.Status) === 'on' && SF.phoneKey(r.Phone) === key) hit = r; });
+  if (hit) {
+    SF.setCell('specials', hit._row, 'Name', name);
+    SF.setCell('specials', hit._row, 'ConsentAt', new Date());
+    return;
+  }
+  SF.append('specials', { Id: 'W' + ('000' + (rows.length + 1)).slice(-3), Name: name, Phone: "'" + phone,
+                          ConsentAt: new Date(), Status: 'on', RemovedAt: '' });
+};
+
+SF.action('specials', 'settings', 'read', function () {
+  return { people: SF.rows('specials').filter(function (r) { return String(r.Status) === 'on'; })
+    .map(function (r) {
+      return { id: String(r.Id), name: String(r.Name), phone: String(r.Phone),
+               since: r.ConsentAt instanceof Date ? SF.dayOf(r.ConsentAt.getTime()) : '' };
+    }).reverse() };
+});
+
+SF.action('removeFromSpecials', 'settings', 'write', function (p) {
+  var hit = null;
+  SF.rows('specials').forEach(function (r) { if (String(r.Id) === String(p.id || '')) hit = r; });
+  if (!hit) return { ok: false, message: 'Not found.' };
+  SF.setCell('specials', hit._row, 'Name', '');
+  SF.setCell('specials', hit._row, 'Phone', '');
+  SF.setCell('specials', hit._row, 'Status', 'removed');
+  SF.setCell('specials', hit._row, 'RemovedAt', new Date());
+  return { ok: true };
+});
 
 /* =========================================================================
    3b. COURIER TO YOU
@@ -759,6 +815,7 @@ SF.action('catalogue', null, 'read', function (p) {
       : SF.get('consentText',
           'We keep your name and number only to hand your order over on the day, ' +
           'and delete it after the market.'),
+    specialsText: SF.specialsText(),          // specialsText = no in the Settings tab hides the box
     products: SF.products({ market: market ? market.id : '' }).map(function (p) {
       return {
         id: p.id, name: p.name, variant: p.variant, category: p.category,
@@ -824,6 +881,7 @@ SF.action('placeOrder', null, 'write', function (p, ctx) {
     Consent: new Date(), Delivery: delivery ? JSON.stringify(delivery) : ''
   });
   SF.commitLines(built.lines, no, -1, market);
+  if (p.specials === true && SF.specialsText()) SF.addToSpecials(name, phone);
   SF.emit('order.placed', { orderNo: no, total: built.total, lines: built.lines }, ctx);
 
   var reply = { ok: true, orderNo: no, total: built.total, units: built.units, name: name,
@@ -861,6 +919,28 @@ SF.sellableMarkets = function () {
   }).map(function (m) { return { id: m.id, name: m.name, date: m.date }; });
 };
 
+/**
+ * Sales of the last weeks made between markets or under a regular buyer (a market with no
+ * date), so the till can ask before the same sale is rung up a second time. `key` is what
+ * was sold: product ids and units, in id order. The app works out the same key.
+ */
+SF.RECENT_DAYS = 45;
+SF.saleKey = function (lines) {
+  var n = {};
+  lines.forEach(function (l) { n[l.id] = (n[l.id] || 0) + SF.num(l.units); });
+  return Object.keys(n).sort().map(function (id) { return id + 'x' + Math.round(n[id] * 1000) / 1000; }).join(',');
+};
+SF.recentDirect = function () {
+  var undated = {}, since = Date.now() - SF.RECENT_DAYS * 864e5;
+  SF.markets().forEach(function (m) { if (!m.date) undated[m.id] = m.id === SF.HOME ? 'Between markets' : m.name; });
+  return SF.orders().filter(function (o) {
+    return undated[o.marketId] && o.when >= since && (o.status === 'paid' || o.status === 'collected');
+  }).slice(-200).map(function (o) {
+    return { no: o.no, day: SF.dayOf(o.when), marketId: o.marketId, at: undated[o.marketId],
+             key: SF.saleKey(o.lines), total: o.total };
+  });
+};
+
 SF.action('till', 'sell', 'read', function (p) {
   var market = SF.sellMarket(p && p.marketId);
   var forHere = { market: market };
@@ -890,6 +970,7 @@ SF.action('till', 'sell', 'read', function (p) {
     waiting: orders.filter(function (o) { return o.status === 'paid' && o.channel === 'preorder' && !o.delivery; })
                    .sort(function (a, b) { return a.when - b.when; }),
     collect: SF.collectOn(),
+    recent: SF.recentDirect(),
     totals: t,
     marketId: market,
     markets: SF.sellableMarkets(),
@@ -1407,11 +1488,41 @@ SF.action('saveLabelLook', 'settings', 'write', function (p) {
   return { ok: true };
 });
 
+/** What the back labels say: per product name, plus the lines that are the same on all of them. */
+SF.labelFacts = function () {
+  var by = {};
+  SF.rows('labelinfo').forEach(function (r) {
+    by[String(r.Name).trim().toLowerCase()] = {
+      ingredients: String(r.Ingredients || ''), allergens: String(r.Allergens || ''),
+      storage: String(r.Storage || ''), months: SF.num(r.Months)
+    };
+  });
+  return { by: by, maker: String(SF.get('labelMaker', '')), origin: String(SF.get('labelOrigin', '')) };
+};
+
+SF.action('saveLabelFacts', 'settings', 'write', function (p, ctx) {
+  function text(v, n) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n); }
+  var name = text(p.name, 80), months = Math.round(SF.num(p.months)), hit = null;
+  if (!SF.products({ all: true }).some(function (x) { return x.name.trim().toLowerCase() === name.toLowerCase(); })) {
+    return { ok: false, message: 'That product is not on the list.' };
+  }
+  if (months < 0 || months > 60) return { ok: false, message: 'Best before is between 0 and 60 months.' };
+  var row = { Name: name, Ingredients: text(p.ingredients, 600), Allergens: text(p.allergens, 200),
+              Storage: text(p.storage, 160), Months: months || '', UpdatedAt: new Date(), UpdatedBy: ctx.user || ctx.role };
+  SF.rows('labelinfo').forEach(function (r) { if (String(r.Name).trim().toLowerCase() === name.toLowerCase()) hit = r; });
+  if (hit) Object.keys(row).forEach(function (h) { SF.setCell('labelinfo', hit._row, h, row[h]); });
+  else SF.append('labelinfo', row);
+  SF.set('labelMaker', text(p.maker, 160));
+  SF.set('labelOrigin', text(p.origin, 60));
+  return { ok: true };
+});
+
 SF.action('labels', 'labels', 'read', function () {
   var pr = SF.profile();
   return {
     profile: { name: pr.name, tagline: pr.tagline, colour: pr.colour },
     look: SF.labelLook(),
+    facts: SF.labelFacts(),
     markets: SF.orderableMarkets(),
     live: SF.publicMarket(SF.orderMarket('')),
     products: SF.products({ all: true }).map(function (p) {
@@ -2246,6 +2357,7 @@ SF.backup = function (ctx) {
 
   src.getSheets().forEach(function (s) {
     var tabName = s.getName();
+    if (tabName === 'Specials') return;       // names and numbers only: never copied
     // One tab that will not copy must not cost the other tabs: skip it and say so.
     try {
       var tab = dest.insertSheet(tabName);

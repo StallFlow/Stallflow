@@ -199,6 +199,55 @@ function sfDataFixes() {
       return n > 0;
     }
   }, {
+    id: 'close-test-report-i003',
+    what: 'Closed problem report I003 (a test)',
+    // Only while it still reads exactly as it was sent; the report itself is kept.
+    run: function () {
+      var n = 0;
+      SF.rows('issues').forEach(function (r) {
+        if (String(r.IssueId) !== 'I003' || !/^test this reaches jacques\.?$/i.test(String(r.Message).trim())) return;
+        if (/^closed/.test(String(r.Status))) return;
+        SF.setCell('issues', r._row, 'Status', 'closed: test report');
+        n++;
+      });
+      return n > 0;
+    }
+  }, {
+    id: 'cash-up-november-markets',
+    what: 'Markets M01 to M03 and M05 to M09 marked as cashed up (the tin was not counted)',
+    // They are over but were never cashed up. No tin count is made up: nothing goes into Cashups,
+    // only the market's status changes, and Reopen on Numbers undoes it. A market still ahead, or
+    // archived, deleted or cashed up since, is left alone.
+    run: function () {
+      var want = ['M01', 'M02', 'M03', 'M05', 'M06', 'M07', 'M08', 'M09'], n = 0;
+      SF.markets().forEach(function (m) {
+        if (want.indexOf(m.id) === -1 || m.archived || m.status === SF.CASHED) return;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(m.date) || m.date >= SF.today()) return;
+        SF.setCell('markets', m.row, 'Status', SF.CASHED);
+        SF.audit({ role: 'system' }, 'cashup', m.id, 'closed late, tin not counted', 'ok');
+        n++;
+      });
+      return n > 0;
+    }
+  }, {
+    id: 'archive-old-test-market',
+    what: 'The old test market (M04) moved to the archive',
+    // caroline-test-market-deleted left it, because its cancelled test sale counted as use. It is
+    // archived, not deleted, and only while it is still that market with no sale against it.
+    run: function () {
+      var t = SF.markets().filter(function (m) { return m.id === 'M04' && m.date === '2027-11-01'; })[0];
+      if (!t || t.archived || SF.marketUse('M04').sales) return false;
+      if (SF.activeMarket() === 'M04') {
+        var real = SF.markets().filter(function (m) {
+          return m.id !== 'M04' && !m.archived && /^\d{4}-\d{2}-\d{2}$/.test(m.date) && m.date <= SF.today();
+        }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; })[0];
+        if (!real) return false;
+        SF.set('activeMarket', real.id);
+      }
+      var res = SF.CORE_ACTIONS.archiveMarket.fn({ id: 'M04' }, { role: 'system', user: 'data fix' });
+      return !!(res && res.ok);
+    }
+  }, {
     id: 'direct-buyers-off-order-page',
     what: 'Pre-orders switched off for the three regular buyers kept as markets (M11, M12, M13)',
     // These three are people Marian sells to directly, kept as undated markets. Undated, they

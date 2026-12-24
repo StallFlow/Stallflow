@@ -18,7 +18,7 @@
 var SF = SF || {};
 
 SF.VERSION = '2.0.0';
-SF.SCHEMA = 13;                       // bump when SHEETS changes; see MIGRATIONS
+SF.SCHEMA = 14;                       // bump when SHEETS changes; see MIGRATIONS
 SF.TZ = 'Africa/Johannesburg';
 
 /* =========================================================================
@@ -47,7 +47,11 @@ SF.SHEETS = {
   stockcounts: ['CountId', 'StartedAt', 'StartedBy', 'Status', 'Snapshot', 'ClosedAt',
                 'ClosedBy', 'Result'],
   // Every count submitted, never edited: the latest submission per location counts.
-  countlines: ['CountId', 'Location', 'Submission', 'ProductId', 'Qty', 'By', 'When']
+  countlines: ['CountId', 'Location', 'Submission', 'ProductId', 'Qty', 'By', 'When'],
+  // Customers who asked to hear about specials: a consent of its own, never part of an order.
+  specials:  ['Id', 'Name', 'Phone', 'ConsentAt', 'Status', 'RemovedAt'],
+  // What the back label says, one row per product name (the same for every size).
+  labelinfo: ['Name', 'Ingredients', 'Allergens', 'Storage', 'Months', 'UpdatedAt', 'UpdatedBy']
 };
 
 /**
@@ -630,6 +634,9 @@ SF.MIGRATIONS = [
       // One new heading at the end; blank for every ordinary product. Only a package has contents.
       var s = SF.sheet('products'), col = SF.SHEETS.products.indexOf('Contents') + 1;
       if (String(s.getRange(1, col).getValue()) !== 'Contents') s.getRange(1, col).setValue('Contents');
+    } },
+  { to: 14, what: 'Add the Specials list and the Labelinfo tab (ingredients for back labels)', run: function () {
+      SF.sheet('specials'); SF.sheet('labelinfo');
     } }
 ];
 

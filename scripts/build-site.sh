@@ -11,6 +11,7 @@ cd "$(dirname "$0")/.."
 
 BUILD="${1:-$(git rev-parse --short HEAD 2>/dev/null || date +%s)}"
 OUT=_site
+SITE="${SITE_URL:-https://stallflow.github.io/Stallflow}"      # link previews need the full address
 rm -rf "$OUT"
 mkdir -p "$OUT"
 touch "$OUT/.nojekyll"
@@ -34,12 +35,41 @@ for dir in stalls/*/; do
   if [ -f "$dir/poster-header.jpg" ] && [ -f "$dir/poster-meadow.jpg" ]; then
     cp "$dir/poster-header.jpg" "$dir/poster-meadow.jpg" "$OUT/$slug/"
   fi
+  # Product photos, if the stall has any: photos/<product>-<size>.jpg or photos/<product>.jpg
+  if ls "$dir"photos/*.jpg >/dev/null 2>&1; then
+    mkdir -p "$OUT/$slug/photos"
+    cp "$dir"photos/*.jpg "$OUT/$slug/photos/"
+  fi
+  # The link preview (WhatsApp, Facebook): those read the page without running its scripts,
+  # so the stall's name, words and picture have to be in the page itself.
+  node -e '
+    const fs = require("fs"), [page, conf, base] = process.argv.slice(1);
+    const c = JSON.parse(fs.readFileSync(conf, "utf8"));
+    const esc = s => String(s).replace(/[&<>"]/g, x => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[x]));
+    const title = (c.name || "Order ahead") + " \u2014 order online";
+    const about = "See what is available and order online. Nothing to pay on this page.";
+    const art = fs.existsSync(require("path").join(require("path").dirname(conf), "poster-header.jpg"));
+    // No og:url: Facebook would then drop the ?m= that says which market the link is for.
+    const og = (k, v) => `<meta property="og:${k}" content="${esc(v)}">`;
+    const head = ["<title>" + esc(title) + "</title>", `<meta name="description" content="${esc(about)}">`,
+      og("type", "website"), og("site_name", c.name || "StallFlow"), og("title", title), og("description", about)]
+      .concat(art ? [og("image", base + "/poster-header.jpg"), og("image:width", 1080), og("image:height", 484),
+                     "<meta name=\"twitter:card\" content=\"summary_large_image\">"] : []).join("\n");
+    const html = fs.readFileSync(page, "utf8"), mark = /<!-- preview:[\s\S]*?<!-- \/preview -->/;
+    if (!mark.test(html)) throw new Error("no preview block in index.html");
+    fs.writeFileSync(page, html.replace(mark, () => head));
+  ' "$OUT/$slug/index.html" "$PWD/$conf" "$SITE/$slug"
   node -e '
     const fs = require("fs");
     const c = require(process.argv[1]);
     const pf = process.argv[3], p = fs.existsSync(pf) ? require(pf) : {};
     const cfg = { api: c.api, stall: process.argv[2], build: process.argv[4] };
     if (fs.existsSync(require("path").join(require("path").dirname(process.argv[1]), "poster-header.jpg"))) cfg.posterArt = true;
+    const shots = require("path").join(require("path").dirname(process.argv[1]), "photos");
+    if (fs.existsSync(shots)) {
+      cfg.photos = {};
+      fs.readdirSync(shots).filter(f => /^[a-z0-9-]+\.jpg$/.test(f)).forEach(f => { cfg.photos[f.slice(0, -4)] = "photos/" + f; });
+    }
     const maps = c.mapsKey || p.mapsKey;
     if (maps) { cfg.mapsKey = maps; cfg.mapsRegion = c.mapsRegion || p.mapsRegion || "za"; }
     // Get help on WhatsApp (More): a number in stall.json wins, else the platform one.
