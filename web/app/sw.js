@@ -31,6 +31,7 @@ var SHELL = [
   '../core/ui.css',
   '../core/components.css',
   '../core/qr.js',
+  '../core/brand.js',
   '../core/sf.js',
   '../core/filters.js',
   '../core/screens.js',
