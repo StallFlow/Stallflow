@@ -1139,7 +1139,7 @@ window.SF = (function () {
    */
   function paintTheme(profile) {
     var r = document.documentElement.style;
-    if (profile.colour) r.setProperty('--brand', profile.colour);
+    if (profile.colour) brandVars(profile.colour).forEach(function (v) { r.setProperty(v[0], v[1]); });
     var saved = LS.get('sf.theme', null);
     if (saved) document.documentElement.setAttribute('data-theme', saved);
   }

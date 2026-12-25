@@ -21,7 +21,7 @@
   /* The brand used as TEXT on a page or card. On a dark ground a dark
      brand colour cannot be read, so dark mode lightens it instead of
      using --brand directly. */
-  --accent:var(--brand);
+  --accent:var(--brand-text, var(--brand));   /* --brand-text: core/brand.js, darker when the colour is light */
   --ink:#1B1A18;
   --paper:#FBF9F6;
 

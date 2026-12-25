@@ -14,7 +14,7 @@
   main{padding-bottom:0}
   .hero{background:var(--brand);color:var(--brand-ink);padding:26px 18px 22px;text-align:center}
   .hero h1{font-size:29px;letter-spacing:-.02em}
-  .hero .tag{opacity:.86;font-size:14.5px;margin-top:6px}
+  .hero .line{opacity:.9;font-size:14.5px;margin-top:6px}
   .hero .when{display:inline-block;margin-top:14px;background:rgba(255,255,255,.18);
     border-radius:999px;padding:6px 14px;font-size:13px;font-weight:700}
   .steps{display:flex;gap:10px;justify-content:center;margin-top:16px;flex-wrap:wrap;
@@ -33,7 +33,7 @@
   .item.out{opacity:.45}
   .stepper{display:flex;align-items:center;border:1.5px solid var(--rule);border-radius:10px;
     overflow:hidden;background:var(--surface)}
-  .stepper button{background:var(--surface);color:var(--brand);border:none;width:42px;
+  .stepper button{background:var(--surface);color:var(--accent);border:none;width:42px;
     min-height:42px;font-size:21px;font-weight:800;padding:0}
   .stepper button:disabled{color:var(--rule)}
   .stepper .q{width:44px;text-align:center;font-weight:800;font-family:var(--mono);font-size:14px}
@@ -55,7 +55,7 @@
   .chips{display:flex;gap:8px;overflow-x:auto;padding:10px 0 2px;-webkit-overflow-scrolling:touch}
   .chip{flex:none;min-height:38px;padding:0 14px;border-radius:99px;border:1.5px solid var(--rule);
     background:var(--surface);color:var(--ink);font:inherit;font-size:14px;font-weight:700;cursor:pointer}
-  .chip.on{background:var(--brand);border-color:var(--brand);color:#fff}
+  .chip.on{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
   .linky{background:none;border:0;padding:0;min-height:0;color:inherit;font:inherit;font-weight:700;
     text-decoration:underline;cursor:pointer}
   .mkt{display:block;text-decoration:none;color:var(--ink);background:var(--surface);
@@ -64,7 +64,7 @@
   .mkt span{display:block;color:var(--muted);font-size:14px;margin-top:2px}
   .mkt:hover,.mkt:focus-visible{border-color:var(--brand)}
   .friend{text-align:center;margin:14px 0 0;font-size:14.5px}
-  .friend a{color:var(--brand);font-weight:700}
+  .friend a{color:var(--accent);font-weight:700}
   .when .where{font-weight:500;opacity:.9}
   .change{background:rgba(255,255,255,.22);color:inherit;border:0;border-radius:99px;
     padding:2px 10px;font:inherit;font-size:12px;font-weight:700;margin-left:6px;min-height:0;cursor:pointer}
@@ -88,11 +88,11 @@
   .eft .r b{text-align:right;word-break:break-all}
   .contents{font-size:13.5px;color:var(--muted);margin-top:3px;line-height:1.4}
   .boxbtn{min-height:44px;padding:8px 14px;border-radius:12px;border:1.5px solid var(--brand);background:var(--surface);
-    color:var(--brand);font:inherit;font-weight:700;cursor:pointer}
+    color:var(--accent);font:inherit;font-weight:700;cursor:pointer}
   .boxes{margin-top:12px}
   .boxes .bx{background:var(--surface-2);border-radius:12px;padding:11px 13px;margin-top:8px;font-size:14px}
   .boxes .bx b{display:block;font-size:15px}
-  .boxes .bx .rm{float:right;background:none;border:0;color:var(--brand);font:inherit;font-weight:700;min-height:0;cursor:pointer}
+  .boxes .bx .rm{float:right;background:none;border:0;color:var(--accent);font:inherit;font-weight:700;min-height:0;cursor:pointer}
   #boxsheet{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;display:flex;align-items:flex-end;justify-content:center}
   #boxsheet .panel{background:var(--paper);width:100%;max-width:560px;max-height:92vh;overflow:auto;
     border-radius:18px 18px 0 0;padding:18px 16px 24px}
@@ -111,6 +111,7 @@
 <div id="toast"></div>
 
 <script src="config.js"></script>
+<script src="core/brand.js"></script>
 <script>
 var CFG = window.STALLFLOW, DATA = null, CART = {}, CHOOSING = false;
 var BOXES = [];   // packages with jars the customer chose: {id, picks: [[jar ids] per choice], names: [...]}
@@ -204,7 +205,7 @@ function cacheWrite(d){
 function adopt(d){
   DATA = d;
   var r = document.documentElement.style;
-  r.setProperty('--brand', d.profile.colour);
+  brandVars(d.profile.colour).forEach(function(v){ r.setProperty(v[0], v[1]); });
   r.setProperty('--ink', d.profile.ink);
   r.setProperty('--paper', d.profile.paper);
   document.title = d.profile.name + ' \u2014 order ahead';
@@ -335,7 +336,7 @@ function hero(withMarket){
   var pr = DATA.profile, m = DATA.market;
   var others = (DATA.markets || []).filter(function(x){ return !m || x.id !== m.id; });
   return '<div class="hero"><h1>' + esc(pr.name) + '</h1>' +
-    (pr.tagline ? '<div class="tag">' + esc(pr.tagline) + '</div>' : '') +
+    (pr.tagline ? '<div class="line">' + esc(pr.tagline) + '</div>' : '') +
     (withMarket && m ? '<div class="when">' + marketLine(m) +
       (others.length ? ' <button class="change" onclick="choose()">Change</button>' : '') + '</div>' : '') +
     '<div class="steps"><span><b>1</b>Reserve</span><span><b>2</b>Collect</span>' +
@@ -766,7 +767,7 @@ function confirmed(res){
   CART = {}; BOXES = [];
   el('app').innerHTML =
     '<div class="hero"><h1>' + esc(pr.name) + '</h1>' +
-      (pr.tagline ? '<div class="tag">' + esc(pr.tagline) + '</div>' : '') + '</div>' +
+      (pr.tagline ? '<div class="line">' + esc(pr.tagline) + '</div>' : '') + '</div>' +
     '<div class="wrap"><div class="card done"><div class="tick">&check;</div>' +
       '<h2>Thanks, ' + esc(String(res.name||'').split(' ')[0]) + '</h2>' +
       '<div class="no">' + esc(res.orderNo) + '</div>' +

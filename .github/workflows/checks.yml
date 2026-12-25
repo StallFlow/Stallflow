@@ -1,0 +1,26 @@
+name: Check a pull request
+
+# The same checks the live build runs, before a change is merged rather than after.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check the scripts parse
+        run: |
+          for f in web/core/*.js web/plugins/*.js web/app/sw.js; do node --check "$f"; done
+          for f in server/*.gs stalls/*/*.gs; do cp "$f" /tmp/check.js; node --check /tmp/check.js; done
+      - name: Server tests
+        run: node tests/server.test.js
+      - name: Build
+        run: scripts/build-site.sh "${GITHUB_SHA::7}"

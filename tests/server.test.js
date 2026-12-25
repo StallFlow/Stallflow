@@ -2394,5 +2394,22 @@ test('a helper counts the tin: cash, card and EFT apart, and the owner sees the 
   assert.strictEqual(SF.dispatch('dashboard', { token: tok, marketId: 'HOME' }).data.cashup, undefined, 'only at its own market');
 });
 
+console.log('\nstall colours');
+
+test('lettering stays readable on a light or a dark stall colour', () => {
+  const brandVars = require('../web/core/brand.js');
+  const lum = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16) / 255)
+    .map(x => x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4))
+    .reduce((t, x, i) => t + x * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  ['#7B2D43', '#40B9BA', '#FFD400', '#1F8F4E', '#ffffff', '#000000', '#888888', '#abc'].forEach(c => {
+    const v = Object.fromEntries(brandVars(c));
+    assert.ok(ratio(v['--brand-ink'], v['--brand']) >= 4, c + ' lettering on the colour');
+    assert.ok(ratio(v['--brand-text'], '#ffffff') >= 4.5, c + ' as lettering on a card');
+  });
+  assert.strictEqual(Object.fromEntries(brandVars('#7B2D43'))['--brand-text'], '#7b2d43', 'a dark colour is left alone');
+  assert.deepStrictEqual(brandVars('teal'), [['--brand', 'teal']]);
+});
+
 console.log(failures ? '\n' + failures + ' failed' : '\nall passed');
 process.exit(failures ? 1 : 0);
