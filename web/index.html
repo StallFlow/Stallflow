@@ -87,7 +87,7 @@
   .eft .r span{color:var(--muted)}
   .eft .r b{text-align:right;word-break:break-all}
   .contents{font-size:13.5px;color:var(--muted);margin-top:3px;line-height:1.4}
-  .boxbtn{min-height:44px;padding:8px 14px;border-radius:12px;border:1.5px solid var(--brand);background:var(--surface);
+  .boxbtn{flex:none;white-space:nowrap;min-height:44px;padding:8px 14px;border-radius:12px;border:1.5px solid var(--brand);background:var(--surface);
     color:var(--accent);font:inherit;font-weight:700;cursor:pointer}
   .boxes{margin-top:12px}
   .boxes .bx{background:var(--surface-2);border-radius:12px;padding:11px 13px;margin-top:8px;font-size:14px}
@@ -542,8 +542,8 @@ function itemRow(p){
         'that much.</span>' : '') + '</div>' +
       (p.type === 'package' ? '<div class="contents">' + esc(boxSummary(p)) + '</div>' : '') + '</div>' +
     (out ? '' : choosing ?
-      '<div class="stepper"><button class="boxbtn" onclick="openBox(\'' + p.id + '\')">' +
-        (inBoxes ? 'Add another' : 'Choose jars') + '</button></div>' :
+      '<button class="boxbtn" onclick="openBox(\'' + p.id + '\')">' +
+        (inBoxes ? 'Add another' : 'Choose jars') + '</button>' :
       '<div class="stepper">' +
         '<button aria-label="Less ' + esc(p.name) + '" onclick="bump(\'' + p.id + '\',-1)"' +
           (have ? '' : ' disabled') + '>&minus;</button>' +
