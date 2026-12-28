@@ -501,7 +501,8 @@ test('a stall data fix runs once, only changes what is still as it was, and neve
   SF.append('markets', { MarketId: 'M03', Name: 'Blairegowrie Church Market', Date: day(0), Location: 'Christ Church Blairgowrie, Gordon Avenue', Status: 'planned' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'stalls', 'duxies', 'Fixes.gs'), 'utf8'), ctx);
   const row = () => SF.rows('markets').filter((m) => m.MarketId === 'M03')[0];
-  assert.strictEqual(SF.runDataFixes().length, 3, 'both one-off fixes ran, and the gift boxes that need no named jar');
+  assert.strictEqual(SF.runDataFixes().length, 4, 'the one-off fixes ran, and the gift boxes that need no named jar');
+  assert.strictEqual(JSON.stringify(SF.bottles()), '{"on":true,"each":5}');
   assert.strictEqual(row().Name, 'Blairegowrie Craft Market');
   assert.ok(/Domus Dei Campus, 39 Malcolm Road/.test(row().Location), row().Location);
   // typed in by hand afterwards: the fix is spent and never overwrites it
@@ -512,6 +513,10 @@ test('a stall data fix runs once, only changes what is still as it was, and neve
   const liz = () => SF.products({ all: true }).filter((x) => /lizard/i.test(x.name));
   assert.strictEqual(liz().length, 1); assert.strictEqual(liz()[0].onHand, 1);
   assert.strictEqual(liz()[0].price, 105); assert.strictEqual(liz()[0].category, 'Resin');
+  // money off for empties: switched off by hand stays off
+  SF.set('bottleOn', 'no'); SF.set('fix.bottle-return-r5', '');
+  SF.runDataFixes();
+  assert.strictEqual(SF.bottles().on, false);
   // a fix that throws does not escape
   vm.runInContext("sfDataFixes = function () { return [{ id: 'boom', what: 'x', run: function () { throw new Error('no'); } }]; };", ctx);
   assert.deepStrictEqual(Array.from(SF.runDataFixes()), []);
@@ -2392,6 +2397,118 @@ test('a helper counts the tin: cash, card and EFT apart, and the owner sees the 
   assert.strictEqual(c.note, 'change');
   assert.ok(/^cashier@/.test(c.by));
   assert.strictEqual(SF.dispatch('dashboard', { token: tok, marketId: 'HOME' }).data.cashup, undefined, 'only at its own market');
+});
+
+console.log('\nempty bottles brought back');
+
+const bottleShop = (marketDate) => {
+  const env = shop(marketDate || day(0)), SF = env.SF;
+  env.tok = ownerTok(SF);
+  SF.set('profile', JSON.stringify({ plugins: ['cashup'] }));
+  assert.strictEqual(SF.dispatch('saveBottles', { token: env.tok, opId: 'bs', on: true, each: 5 }).ok, true);
+  env.sell = (opId, qty, returned, extra) => SF.dispatch('sell', Object.assign(
+    { token: env.tok, opId, marketId: 'M01', paid: 'cash', lines: [{ id: 'P01', qty }], returned }, extra || {}));
+  env.till = () => SF.dispatch('till', { token: env.tok, marketId: 'M01' }).data;
+  return env;
+};
+
+test('a stall that never switched it on sees no change, whatever a phone sends', () => {
+  const { SF } = shop(day(0));
+  const tok = ownerTok(SF);
+  assert.strictEqual(SF.dispatch('catalogue', {}).data.bottleOff, 0);
+  assert.strictEqual(SF.dispatch('till', { token: tok }).data.bottleOff, 0);
+  const r = SF.dispatch('sell', { token: tok, opId: 's', marketId: 'M01', lines: [{ id: 'P01', qty: 1 }], returned: 2 });
+  assert.strictEqual(r.total, 70);
+  assert.strictEqual(SF.orders()[0].returned, null);
+});
+
+test('only an owner or manager switches it on, and the amount must make sense', () => {
+  const { SF, tok } = bottleShop();
+  const set = (token, each) => SF.dispatch('saveBottles', { token, opId: 'x' + (op++), on: true, each });
+  assert.strictEqual(set(as(SF, 'cashier', '5555'), 50).code, 'forbidden');
+  assert.strictEqual(set(as(SF, 'viewer', '6666'), 50).code, 'forbidden');
+  [0, -5, '', 'five', 101, undefined].forEach((v) => assert.strictEqual(set(tok, v).ok, false, String(v)));
+  assert.strictEqual(SF.bottles().each, 5);
+  assert.strictEqual(set(tok, '2,50').ok, true); assert.strictEqual(SF.bottles().each, 2.5);
+});
+
+test('takings, the cash-up and Numbers are what was paid, and the empties never touch stock', () => {
+  const env = bottleShop(), { SF, tok } = env;
+  assert.strictEqual(env.till().bottleOff, 5);
+  assert.strictEqual(SF.dispatch('catalogue', {}).data.bottleOff, 5);
+  const moves = SF.rows('movements').length;
+  assert.strictEqual(env.sell('a', 2, 3).total, 125);
+  env.sell('b', 1, 1, { paid: 'card' }); env.sell('c', 1, 0);
+  assert.strictEqual(JSON.stringify(SF.orders()[0].returned), '{"n":3,"each":5,"off":15}');
+  assert.strictEqual(env.till().totals.takings, 125 + 65 + 70);
+  const e = SF.dispatch('cashup.expected', { token: tok, marketId: 'M01' });
+  assert.strictEqual([e.cash, e.card, e.bottles.n, e.bottles.off].join(), '195,65,4,20');
+  const s = SF.dispatch('dashboard', { token: tok, marketId: 'M01' }).data.summary;
+  assert.strictEqual([s.revenue, s.byMethod.cash, s.byMethod.card, s.bottles.off].join(), '260,195,65,20');
+  assert.strictEqual(SF.onHand().P01, 6);
+  assert.strictEqual(SF.rows('movements').length, moves + 3, 'one line for each sale and none for an empty');
+});
+
+test('a sale never goes below R0, and only whole bottles count', () => {
+  const env = bottleShop(), { SF } = env;
+  assert.strictEqual(env.sell('a', 1, 50).total, 0);
+  assert.strictEqual(SF.orders()[0].returned.n, 14);
+  SF.setCell('products', 2, 'Price', 12);
+  assert.strictEqual(env.sell('b', 1, 9).total, 2, 'two bottles off R12, not three');
+  [-3, 'lots', null, 0.9].forEach((v, i) => assert.strictEqual(env.sell('c' + i, 1, v).total, 12, String(v)));
+  assert.strictEqual(env.sell('d', 0, 2).ok, false, 'empties alone are not a sale');
+});
+
+test('a sale sent twice sells once; switched off meanwhile, an offline sale still counts its bottles', () => {
+  const env = bottleShop(), { SF, tok } = env;
+  assert.strictEqual(env.sell('same', 1, 1).orderNo, env.sell('same', 1, 1).orderNo);
+  assert.strictEqual(SF.orders().length, 1); assert.strictEqual(env.till().totals.takings, 65);
+  SF.dispatch('saveBottles', { token: tok, opId: 'off', on: false, each: 5 });
+  assert.strictEqual(env.till().bottleOff, 0); assert.strictEqual(SF.dispatch('catalogue', {}).data.bottleOff, 0);
+  assert.strictEqual(env.sell('late', 1, 1).total, 65);
+});
+
+test('cancelling or undoing puts back the jars that were sold and nothing for the empties', () => {
+  const env = bottleShop(), { SF, tok } = env;
+  const a = env.sell('a', 2, 2); env.sell('b', 1, 1);
+  SF.dispatch('cancelOrder', { token: tok, opId: 'x', orderNo: a.orderNo });
+  assert.strictEqual(SF.dispatch('undoSale', { token: tok, opId: 'y', saleOp: 'b' }).ok, true);
+  assert.strictEqual(SF.onHand().P01, 10); assert.strictEqual(env.till().totals.takings, 0);
+  const s = SF.dispatch('dashboard', { token: tok, marketId: 'M01' }).data.summary;
+  assert.strictEqual(s.bottles.n + s.revenue, 0);
+});
+
+test('a pre-order gets its money off when it is paid at the till, and only once', () => {
+  const env = bottleShop(day(1)), { SF, tok } = env;
+  const no = order(SF, { lines: [{ id: 'P01', qty: 2 }], returned: 4 }).orderNo;
+  assert.strictEqual(SF.findOrder(no).total, 140, 'the order page cannot take anything off itself');
+  const pay = (opId, extra) => SF.dispatch('markPaid', Object.assign({ token: tok, opId, orderNo: no, paid: 'cash' }, extra));
+  pay('p1', { returned: 2 });
+  assert.strictEqual(SF.findOrder(no).total, 130); assert.strictEqual(SF.findOrder(no).status, 'collected');
+  pay('p2', { returned: 2 }); assert.strictEqual(SF.findOrder(no).total, 130, 'not taken off twice');
+  pay('p3', {}); assert.strictEqual(SF.findOrder(no).total, 130, 'a phone that has not updated changes nothing');
+  assert.strictEqual(SF.findOrder(no).returned.n, 2);
+});
+
+test('a courier order never gets money off for empties', () => {
+  const { SF } = courierShop();
+  const tok = ownerTok(SF);
+  SF.set('bottleOn', 'yes'); SF.set('bottleOff', 5);
+  const r = courierOrder(SF);
+  assert.strictEqual(r.ok, true, r.message);
+  SF.dispatch('markPaid', { token: tok, opId: 'p', orderNo: r.orderNo, returned: 2 });
+  assert.strictEqual(SF.findOrder(r.orderNo).total, r.total); assert.strictEqual(SF.findOrder(r.orderNo).returned, null);
+});
+
+test('schema 16 adds the Returned heading to Orders and leaves older orders as they were', () => {
+  const { SF, sheets } = shop(day(3));
+  order(SF);
+  sheets.Orders.rows.forEach((r) => { r.length = 17; });
+  SF.set('schemaVersion', 15);
+  const done = SF.migrate();
+  assert.ok(done.some((d) => /^16:/.test(d)), done.join(' | '));
+  assert.strictEqual(sheets.Orders.rows[0][17], 'Returned');
+  assert.strictEqual(SF.orders()[0].total, 70); assert.strictEqual(SF.orders()[0].returned, null);
 });
 
 console.log('\nstall colours');

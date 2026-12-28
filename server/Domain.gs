@@ -724,6 +724,48 @@ SF.action('saveCourier', 'settings', 'write', function (p, ctx) {
 });
 
 /* =========================================================================
+   3c. EMPTY BOTTLES BROUGHT BACK
+   -------------------------------------------------------------------------
+   A stall can take a fixed amount off for every empty bottle a customer brings
+   back. Off unless switched on in Settings. The amount off comes off the
+   order's Total, so takings, the cash-up and Numbers are what was really paid;
+   how many came back and what they were worth is kept in the order's Returned
+   column ({n, each, off}). Empties are never stock: nothing goes into Movements.
+   ========================================================================= */
+
+/** {on, each}: `each` is kept when it is switched off, so a sale made offline before that still counts. */
+SF.bottles = function () {
+  var each = Math.round(SF.num(SF.get('bottleOff', 0)) * 100) / 100;
+  return { on: String(SF.get('bottleOn', 'no')) === 'yes' && each > 0, each: each > 0 ? each : 0 };
+};
+
+/** What n empties take off goods worth this much: whole bottles only, and never below R0. Null for none. */
+SF.bottlesOff = function (n, goods) {
+  var each = SF.bottles().each;
+  n = Math.floor(SF.num(n));
+  if (!(each > 0) || !(n > 0)) return null;
+  n = Math.min(n, Math.floor(goods / each + 1e-9));
+  return n > 0 ? { n: n, each: each, off: Math.round(n * each * 100) / 100 } : null;
+};
+
+/** Empties over a list of orders, for the cash-up and Numbers. */
+SF.bottlesIn = function (orders) {
+  var out = { n: 0, off: 0 };
+  orders.forEach(function (o) { if (o.returned) { out.n += SF.num(o.returned.n); out.off += SF.num(o.returned.off); } });
+  out.off = Math.round(out.off * 100) / 100;
+  return out;
+};
+
+SF.action('saveBottles', 'settings', 'write', function (p, ctx) {
+  var each = Math.round(Number(String(p.each === undefined ? '' : p.each).replace(',', '.')) * 100) / 100;
+  if (!(each > 0 && each <= 100)) return { ok: false, message: 'Type the amount off for one bottle, from R1 to R100.' };
+  SF.set('bottleOff', each);
+  SF.set('bottleOn', p.on ? 'yes' : 'no');
+  SF.audit(ctx, 'saveBottles', '', (p.on ? 'on' : 'off') + ', R' + each + ' a bottle', 'ok');
+  return { ok: true };
+});
+
+/* =========================================================================
    4. ORDERS
    ========================================================================= */
 
@@ -743,7 +785,9 @@ SF.orders = function () {
       note: String(o.Note || ''),
       paid: SF.payMethod(o.Paid),
       // Courier orders only: {mode: 'locker'|'address', where, fee}. `where` is wiped once sent.
-      delivery: SF.json(o.Delivery, null)
+      delivery: SF.json(o.Delivery, null),
+      // Empty bottles brought back: {n, each, off}. `total` is already less `off`.
+      returned: SF.json(o.Returned, null)
     };
   });
 };
@@ -801,6 +845,8 @@ SF.action('catalogue', null, 'read', function (p) {
     asked: String((p && p.market) || ''),
     markets: SF.orderableMarkets(),
     maxPerLine: SF.num(SF.get('maxPerLine', 12)) || 12,
+    // Rand off for each empty bottle brought to the stall; 0 hides the line. Taken off at the till.
+    bottleOff: SF.bottles().on ? SF.bottles().each : 0,
     // Courier is for orders between markets only. Bank details are never listed here.
     courier: home && SF.courier().on ? (function (c) {
       var modes = [];
@@ -1002,6 +1048,7 @@ SF.action('till', 'sell', 'read', function (p) {
     waiting: orders.filter(function (o) { return o.status === 'paid' && o.channel === 'preorder' && !o.delivery; })
                    .sort(function (a, b) { return a.when - b.when; }),
     collect: SF.collectOn(),
+    bottleOff: SF.bottles().on ? SF.bottles().each : 0,
     recent: SF.recentDirect(),
     totals: t,
     marketId: market,
@@ -1043,12 +1090,14 @@ SF.action('sell', 'sell', 'write', function (p, ctx) {
   if (!built.ok) return built;
 
   var no = SF.nextOrderNo(), now = new Date();
+  var back = SF.bottlesOff(p.returned, built.total);
+  if (back) built.total = Math.round((built.total - back.off) * 100) / 100;
   SF.append('orders', {
     OrderNo: no, When: now, MarketId: mid, Channel: 'till',
     Customer: String(p.customer || (home ? 'Between markets' : 'Walk-up')).slice(0, 60), Phone: '',
     Lines: JSON.stringify(built.lines), Units: built.units, Total: built.total,
     Cost: built.cost, Status: 'collected', PaidAt: now, CollectedAt: now,
-    Note: '', Consent: '', Paid: SF.payMethod(p.paid)
+    Note: '', Consent: '', Paid: SF.payMethod(p.paid), Returned: back ? JSON.stringify(back) : ''
   });
   SF.commitLines(built.lines, no, -1, mid);
   SF.emit('order.completed', { orderNo: no, total: built.total, lines: built.lines,
@@ -1066,6 +1115,13 @@ SF.action('markPaid', 'sell', 'write', function (p, ctx) {
   SF.setCell('orders', o.row, 'Status', o.status === 'collected' || handOver ? 'collected' : 'paid');
   SF.setCell('orders', o.row, 'PaidAt', now);
   SF.setCell('orders', o.row, 'Paid', o.delivery ? 'eft' : SF.payMethod(p.paid));
+  if (p.returned !== undefined && !o.delivery) {
+    // Worked out from the goods, so paying the same order twice never takes it off twice.
+    var goods = o.total + (o.returned ? SF.num(o.returned.off) : 0), back = SF.bottlesOff(p.returned, goods);
+    o.total = Math.round((goods - (back ? back.off : 0)) * 100) / 100;
+    SF.setCell('orders', o.row, 'Total', o.total);
+    SF.setCell('orders', o.row, 'Returned', back ? JSON.stringify(back) : '');
+  }
   SF.emit('order.paid', { orderNo: o.no, total: o.total }, ctx);
   if (handOver) {
     // No separate hand-over at this stall: paying at the table is collecting.
@@ -1619,7 +1675,7 @@ SF.action('dashboard', 'reports', 'read', function (p) {
       revenue: revenue, cogs: cogs, gross: gross, expenses: spend, profit: gross - spend,
       units: Math.round(units * 100) / 100, orders: sold.length,
       preTotal: preTotal, tillTotal: tillTotal, outstanding: outstanding,
-      byMethod: byMethod, uncosted: uncosted,
+      byMethod: byMethod, uncosted: uncosted, bottles: SF.bottlesIn(sold),
       contributionPerUnit: per,
       breakEvenUnits: per > 0 ? Math.ceil(spend / per) : null,
       unitsToBreakEven: per > 0 ? Math.max(0, Math.ceil((spend - gross) / per)) : null,
@@ -1922,7 +1978,8 @@ SF.action('boot', 'report', 'read', function (p, ctx) {
       .map(function (x) { return { id: x.id, name: x.name, version: x.version,
                                    settings: x.settings }; }),
     settings: SF.json(SF.get('pluginSettings', '{}'), {}),
-    collect: SF.collectOn()
+    collect: SF.collectOn(),
+    bottles: SF.bottles()
   };
 });
 

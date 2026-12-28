@@ -97,6 +97,7 @@
   #boxsheet .panel{background:var(--paper);width:100%;max-width:560px;max-height:92vh;overflow:auto;
     border-radius:18px 18px 0 0;padding:18px 16px 24px}
   #boxsheet select{width:100%;min-height:48px;font:inherit;margin-bottom:10px}
+  .empties{background:var(--surface-2);border-radius:12px;padding:11px 14px;margin:0 0 14px;font-size:14.5px}
   .done{text-align:center;padding:30px 18px}
   .done .tick{width:66px;height:66px;border-radius:50%;background:var(--ok);color:#fff;
     font-size:34px;line-height:66px;margin:0 auto 16px}
@@ -332,6 +333,13 @@ function paintBasket(){
   if (b) b.textContent = pay.fee === null ? payLabel() : 'Order \u2014 pay by EFT';
 }
 
+/** Money off for empties is given at the stall when they pay, never on this page. */
+function rand(n){ return 'R' + (n % 1 ? Number(n).toFixed(2) : n); }
+function emptiesLine(){
+  return DATA.bottleOff > 0
+    ? '<div class="empties">Bring back your empty bottle and get <b>' + rand(DATA.bottleOff) + ' off</b>.</div>' : '';
+}
+
 function hero(withMarket){
   var pr = DATA.profile, m = DATA.market;
   var others = (DATA.markets || []).filter(function(x){ return !m || x.id !== m.id; });
@@ -418,6 +426,7 @@ function draw(){
       '<div class="sub">Nothing is paid now. ' + (DATA.market && DATA.market.home
         ? 'We arrange the collection with you, and you pay when you collect.'
         : 'You pay at the table when you fetch it.') + '</div>' +
+      emptiesLine() +
       finder + list + boxList() + '</div>' +
       (cur ? shipCard(cur) : '') +
       '<div class="card"' + (t.count ? '' : ' style="display:none"') + '>' +
@@ -781,6 +790,7 @@ function confirmed(res){
         : '<div class="say"><b>Give your name at the stall' +
           (res.market && res.market.date ? ' on ' + esc(prettyDate(res.market.date)) : '') +
           '.</b><br>You pay there — cash or card, whatever you like. Nothing has been charged.</div>') +
+      (res.delivery ? '' : emptiesLine()) +
       (waLink
         ? '<a class="wa" id="sendwa" href="' + esc(waLink) + '" target="_blank" rel="noopener">' +
             'Send my order to ' + esc(pr.ownerName || pr.name) + ' on WhatsApp</a>' +

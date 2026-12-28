@@ -3165,6 +3165,55 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     await env.ctx.close();
   });
 
+  const bottlesOn = (SF) => { SF.set('bottleOn', 'yes'); SF.set('bottleOff', 5); };
+
+  await test('Empty bottles: one tap takes R5 off, offline too, and the receipt and Undo say so', async () => {
+    const env = await phone({ hash: '#till', seed: bottlesOn }), page = env.page;
+    const ring = async () => { await page.click('.tile:has-text("Apricot Jam")'); await page.click('.takebtn'); };
+    await page.setViewportSize({ width: 320, height: 640 });
+    env.offline = true;
+    await ring();
+    assert.strictEqual((await page.textContent('#paytotal')).replace(/\s/g, ''), 'R70.00');
+    await page.click('#embm'); await page.click('#embm');
+    assert.strictEqual((await page.textContent('#paytotal')).replace(/\s/g, ''), 'R60.00');
+    assert.ok(await noWide(page) <= 0); await shot(page, 'empties-pay');
+    await page.click('.cash button:has-text("R100")');
+    assert.ok(/R 40\.00/.test(await page.textContent('#changeAmt')));
+    await page.click('#doSale'); await page.click('.sheet button:has-text("Next sale")');
+    await page.click('.lastsale button:has-text("Undo")');
+    assert.ok(/2 empty bottles brought back-R 10\.00/.test(await page.textContent('.sheet')));
+    await page.click('.sheet button:has-text("Keep it")');
+    env.offline = false;
+    await page.evaluate(() => SF.sync());
+    await page.waitForFunction(() => !SF.outbox.pending().length && !SF.state.syncing);
+    assert.strictEqual(env.SF.orders().map((o) => o.total).join(), '60', 'sold once, for what was paid');
+    assert.strictEqual(env.SF.onHand().P01, 9);
+    await ring();
+    assert.strictEqual(await page.textContent('#emn'), '0', 'the next customer starts at none');
+    assert.deepStrictEqual(env.pageErrors || [], []);
+    await env.ctx.close();
+  });
+
+  await test('Empty bottles: the order page tells customers, a pre-order gets it when paying, and other stalls see nothing', async () => {
+    const env = await phone({ hash: '#till', seed: (SF) => { bottlesOn(SF); addFuture(SF, 'M02', 'Spring Fair', 2); SF.set('activeMarket', 'M02'); } });
+    const cust = await customer(env, '?m=M02');
+    assert.ok(/Bring back your empty bottle and get R5 off/.test(await cust.textContent('.empties')));
+    await cust.setViewportSize({ width: 320, height: 640 }); assert.ok(await noWide(cust) <= 0); await shot(cust, 'empties-order');
+    await reserveOne(cust, 'Anna Bester');
+    const page = env.page;
+    await page.evaluate(() => { SF.ls.set('sf.tab.till', 'topay'); return SF.load('till').then(() => SF.render()); });
+    await page.click('button:has-text("Take payment")'); await page.click('#embm');
+    await page.click('#pw-card'); await page.click('#doSale');
+    await page.waitForFunction(() => !SF.outbox.pending().length && !SF.state.syncing);
+    assert.strictEqual(env.SF.orders()[0].total, 65);
+    assert.strictEqual(await page.evaluate(() => SF.state.data.till.totals.takings), 65);
+    const plain = await phone({ hash: '#till' });
+    await plain.page.click('.tile:has-text("Apricot Jam")'); await plain.page.click('.takebtn');
+    assert.strictEqual(await plain.page.locator('.sheet .empties').count(), 0);
+    assert.strictEqual(await (await customer(plain, '?m=home')).locator('.empties').count(), 0);
+    await env.ctx.close(); await plain.ctx.close();
+  });
+
   await test('no page errors anywhere in the run', async () => {
     const env = await phone({ hash: '#numbers' });
     for (const h of ['#till', '#collect', '#stock', '#labels', '#numbers', '#settings', '#health', '#report']) {

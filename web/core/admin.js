@@ -157,6 +157,9 @@
         (s.byMethod && (s.byMethod.card || s.byMethod.eft)
           ? '<div class="muted small" style="margin:-4px 0 6px">Cash ' + money(s.byMethod.cash) +
             ' \u00b7 Card ' + money(s.byMethod.card) + ' \u00b7 EFT ' + money(s.byMethod.eft) + '</div>' : '') +
+        (s.bottles && s.bottles.n
+          ? '<div class="muted small" style="margin:-4px 0 6px">After ' + money(s.bottles.off) + ' off for ' +
+            s.bottles.n + ' empty bottle' + (s.bottles.n === 1 ? '' : 's') + '</div>' : '') +
         line('Less what those cost to make', '− ' + money(s.cogs)) +
         line('Made on the goods', money(s.gross), 'sum') +
         line('Less the cost of being there', '− ' + money(s.expenses)) +
@@ -174,6 +177,20 @@
           ? '<div class="muted small" style="margin-top:6px">' + money(s.outstanding) +
             ' is reserved but not paid for — not counted above.</div>' : '') +
       '</div></div>';
+  }
+
+  /** Settings: money off for every empty bottle brought back. A server that has not updated yet sends nothing. */
+  function bottleCard(x) {
+    if (!x) return '';
+    return '<div class="card"><h2>Empty bottles brought back</h2>' +
+      '<div class="sub">Customers who bring back an empty bottle get money off. The order page says so, and the ' +
+        'till takes it off when they pay.</div>' +
+      '<div class="field"><label for="bte">Off for each bottle, in rand</label>' +
+        '<input id="bte" type="number" inputmode="decimal" min="1" max="100" step="any" value="' + esc(x.each || 5) + '"></div>' +
+      (x.on
+        ? '<div class="row"><button class="ghost" onclick="SFA.saveBottles(false)">Switch off</button>' +
+          '<button onclick="SFA.saveBottles(true)">Save</button></div>'
+        : '<button class="block" onclick="SFA.saveBottles(true)">Switch on</button>') + '</div>';
   }
 
   function line(k, v, cls, colour) {
@@ -739,6 +756,7 @@
             '</div></div><button class="' + (b.collect ? 'bad' : 'ok') + ' sm" ' +
             'onclick="SFA.setCollect(' + (b.collect ? 'false' : 'true') + ')">' +
             (b.collect ? 'Switch off' : 'Switch on') + '</button></div></div>' +
+        bottleCard(b.bottles) +
 
         (b.auth && b.auth.google
           ? '<div class="card"><h2>Who can do what</h2>' +
@@ -916,7 +934,7 @@
     saveLabelLook: 'The label look',
     undoSale: 'Undoing a sale', cancelOrder: 'Cancelling an order',
     reopenMarket: 'Reopening a market', 'cashup.record': 'A cash-up',
-    saveCourier: 'Courier to you', markSent: 'Sending an order by courier',
+    saveBottles: 'Money off for empty bottles', saveCourier: 'Courier to you', markSent: 'Sending an order by courier',
     editMarket: 'Changing a market', setMarketOrders: 'Pre-orders for one market',
     archiveMarket: 'Archiving a market', deleteMarket: 'Deleting a market'
   };
@@ -1293,6 +1311,16 @@
       SF.write('setCollectStep', { on: on }, function () { SF.state.boot.collect = on; });
       SF.ls.set('sf.boot', SF.state.boot);
       SF.toast(on ? 'Collect screen is on' : 'Collect screen is off: Paid hands the order over');
+    },
+    saveBottles: function (on) {
+      var each = Number(SF.el('bte').value);
+      if (!(each > 0 && each <= 100)) { SF.toast('Type the amount off for one bottle, from R1 to R100.', true); return; }
+      SF.write('saveBottles', { on: on, each: each }, function () {
+        SF.state.boot.bottles = { on: on, each: each };
+        if (SF.state.data.till) SF.state.data.till.bottleOff = on ? each : 0;
+      });
+      SF.ls.set('sf.boot', SF.state.boot);
+      SF.toast(on ? 'Empty bottles: ' + money(each) + ' off each' : 'Money off for empty bottles is off');
     },
     togglePre: function (open) {
       SF.write('setPreordersOpen', { open: open }, function () {

@@ -218,7 +218,8 @@ SF.ASSISTANT_TOOLS = {
                   taken: Math.round(live.reduce(function (t, o) { return t + o.total; }, 0) * 100) / 100, byPaid: byPaid },
         sales: mine.map(function (o) {
           return { orderNo: o.no, date: SF.dayOf(o.when), time: o.time, channel: o.channel, status: o.status, paid: o.paid,
-                   total: o.total, note: o.channel === 'till' ? o.note : '',
+                   total: o.total, emptyBottles: o.returned ? { brought: o.returned.n, takenOff: o.returned.off } : undefined,
+                   note: o.channel === 'till' ? o.note : '',
                    lines: o.lines.map(function (l) {
                      return { productId: l.id, name: l.name, variant: size[l.id] || '', qty: l.qty, units: l.units,
                               price: l.price, total: l.total };

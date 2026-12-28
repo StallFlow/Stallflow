@@ -373,6 +373,16 @@ details.card summary{cursor:pointer;padding:6px 0;font-size:16px}
   border-radius:14px;background:#7B2D43;object-fit:contain}
 
 /* Cash / Card / EFT on the payment sheet */
+/* Empty bottles brought back: one tap takes the money off. */
+.empties{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;
+  padding:10px 12px;border-radius:12px;background:var(--surface-2)}
+.empties b{display:block;font-size:15px}
+.empties div span{display:block;font-size:13px;color:var(--muted)}
+.empties .qstep{flex:none;background:var(--surface)}
+.empties .qn{display:inline-flex;align-items:center;justify-content:center;min-height:44px}
+.empties .qb{min-width:48px;min-height:44px}
+.empties .qb:disabled{opacity:.35}
+.payless{display:block;font-style:normal;font-size:13px;color:var(--muted)}
 .paywith{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}
 .paywith button{min-height:48px;border-radius:999px}
 .paywith button.on{background:var(--brand);color:var(--brand-ink)}
