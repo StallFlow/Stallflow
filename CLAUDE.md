@@ -242,6 +242,13 @@ go through `SF.once` so a retried request never runs twice.
   Sent. **`markSent`, `cancelOrder`, `releaseUnpaid` and `purgeCustomers` wipe the name, number,
   note and `Delivery.where` straight away**; `eft` details are returned only in the `placeOrder`
   reply and never in `catalogue`, the audit trail or a log.
+- **Empty bottles brought back** (`SF.bottles`, `SF.bottlesOff`, Domain.gs section 3c; settings `bottleOn`,
+  `bottleOff`; More › Settings, `saveBottles`; off unless a stall switches it on). A fixed amount off per empty,
+  given on the till's payment sheet for a sale or a pre-order. Unlike the courier fee it **is** taken off the
+  order's Total, so takings, cash-up and Numbers are what was paid; `{n, each, off}` is kept in Orders `Returned`
+  (schema 16). The phone sends only how many (`returned`); the server works out the money, whole bottles only and
+  never below R0. Empties are never stock. The order page only shows the offer. Lines stay at full price, so
+  anything adding up lines must also take off `returned.off`.
 - **Packages (bundles)** (`SF.PACKAGE`, Domain.gs section 1b; Products `Contents`, schema 13).
   A product of type `package` holds no stock of its own. `Contents` is a JSON list of slots:
   `{id, qty}` (a fixed jar) or `{pick, size, cats?, from?, label?, numbered?}` (jars the buyer

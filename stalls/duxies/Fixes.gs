@@ -263,6 +263,16 @@ function sfDataFixes() {
       });
       return n > 0;
     }
+  }, {
+    id: 'bottle-return-r5',
+    what: 'R5 off for every empty bottle brought back, switched on',
+    // Marian already gives this at the table. Change or stop it under More › Settings.
+    run: function () {
+      if (String(SF.get('bottleOn', '')) !== '' || String(SF.get('bottleOff', '')) !== '') return false;
+      SF.set('bottleOff', 5);
+      SF.set('bottleOn', 'yes');
+      return true;
+    }
   }];
 }
 

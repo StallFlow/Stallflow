@@ -1,6 +1,6 @@
 # Where things stand
 
-_Last updated 25 December 2026._
+_Last updated 28 December 2026._
 
 ## Live
 
@@ -49,6 +49,8 @@ the same server and sheet. Leave it alone; give people the new links.
 - **More › Baking list** (and a bar on the till): made-to-order items for all orders waiting, gift boxes included.
 - **A cashier can count the tin** (More › Cash-up, or the bottom of the till). It shows card and EFT beside
   cash. Numbers shows the result for that market. **A viewer** opens straight onto Numbers.
+- **Empty bottles brought back:** money off per bottle, on the payment screen, with a line on the order page.
+  Set it under More › Settings. On for Duxie's (R5).
 - The how-to videos for the till, the cash-up and Numbers were made before these changes.
 
 - The order page shows gift boxes first, has its own link preview, and shows product photos once

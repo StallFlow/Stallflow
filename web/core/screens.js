@@ -479,7 +479,27 @@
   var payFor = null;          // a pre-order being paid for; null while ringing up a sale
   var backToBasket = false;   // the "How many?" box was opened from the basket
 
-  function dueNow() { return payFor ? payFor.total : cartTotals().total; }
+  var empties = 0;            // empty bottles handed in with the payment being taken
+
+  /** What the goods cost, before anything off for empties. */
+  function goodsNow() { return payFor ? payFor.total : cartTotals().total; }
+  function bottleEach() { return (SF.state.data.till && SF.state.data.till.bottleOff) || 0; }
+  /** Whole bottles only, never more than the goods are worth (the server does the same). */
+  function maxEmpties() { var e = bottleEach(); return e > 0 ? Math.floor(goodsNow() / e + 1e-9) : 0; }
+  function offNow() { return Math.round(empties * bottleEach() * 100) / 100; }
+  function dueNow() { return Math.round((goodsNow() - offNow()) * 100) / 100; }
+  function emptiesWord(n) { return n + ' empty bottle' + (n === 1 ? '' : 's'); }
+
+  /** On the payment sheet, only at a stall that gives money off for empties. */
+  function emptiesRow() {
+    if (!bottleEach() || !maxEmpties()) return '';
+    return '<div class="empties"><div><b>Empty bottles back</b><span>' + money(bottleEach()) + ' off each</span></div>' +
+      '<span class="qstep">' +
+        '<button class="qb" id="embl" aria-label="One less empty bottle" onclick="SFT.empty(-1)">&minus;</button>' +
+        '<b class="qn num" id="emn" role="status">0</b>' +
+        '<button class="qb" id="embm" aria-label="One more empty bottle" onclick="SFT.empty(1)">+</button>' +
+      '</span></div>';
+  }
   var tillQuery = '';         // what is typed in the till's product search
 
   /** Products matching every word typed, by name, size, category or code. */
@@ -955,24 +975,43 @@
     take: function () {
       if (!cart.length) return;
       payFor = null;
-      SFT.paySheet(cartTotals().total, 'Take payment', 'Record the sale');
+      SFT.paySheet('Take payment', 'Record the sale');
     },
 
     /** A pre-order paying at the table: the same notes, typed amount and change as a sale. */
     payOrder: function (no) {
-      var till = SF.state.data.till, o = till && till.unpaid.concat(till.elsewhere || []).filter(function (x) { return x.no === no; })[0];
+      var till = SF.state.data.till, o = till && till.unpaid.concat(till.elsewhere || [],
+        (SF.state.data.collect || {}).unpaid || []).filter(function (x) { return x.no === no; })[0];
       if (!o) return;
       payFor = { no: o.no, total: o.total, customer: o.customer };
-      SFT.paySheet(o.total, esc(o.customer) + ' · ' + esc(o.no), 'Record the payment');
+      SFT.paySheet(esc(o.customer) + ' · ' + esc(o.no), 'Record the payment');
     },
 
-    paySheet: function (total, title, recordLabel) {
+    /** One more or one less empty bottle handed in: the total and the change follow. */
+    empty: function (dir) {
+      empties = Math.max(0, Math.min(maxEmpties(), empties + dir));
+      SFT.paintEmpties();
+      SFT.paintChange();
+    },
+    paintEmpties: function () {
+      if (!SF.el('emn')) return;
+      SF.el('emn').textContent = empties;
+      SF.el('embl').disabled = empties <= 0;
+      SF.el('embm').disabled = empties >= maxEmpties();
+      SF.el('paytotal').textContent = money(dueNow());
+      SF.el('payless').textContent = empties ? money(goodsNow()) + ' less ' + money(offNow()) : '';
+    },
+
+    paySheet: function (title, recordLabel) {
+      var total = goodsNow();
+      empties = 0;
       tendered = 0;
       notes = [];
       method = 'cash';
       SF.openSheet(
         '<h2>' + title + '</h2>' +
-        '<div class="moneyrow"><span>Total</span><b>' + money(total) + '</b></div>' +
+        '<div class="moneyrow"><span>Total <i class="payless" id="payless"></i></span><b id="paytotal">' + money(total) + '</b></div>' +
+        emptiesRow() +
         '<div class="paywith" role="group" aria-label="How they pay">' +
           METHODS.map(function (m) {
             return '<button id="pw-' + m[0] + '" class="' + (m[0] === 'cash' ? 'on' : 'ghost') + '" ' +
@@ -1001,6 +1040,7 @@
           recordLabel + '</button>' +
         '<button class="quiet block" style="margin-top:6px" onclick="SF.closeSheet()">' +
           'Back to the till</button>');
+      SFT.paintEmpties();
       SFT.paintChange();
     },
 
@@ -1060,6 +1100,7 @@
         d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) +
         (lastSale.market ? ' \u00b7 ' + lastSale.market : '') + '\n\n' +
         lastSale.lines.map(function (l) { return l.qty + ' \u00d7 ' + l.name + '  ' + money(l.total); }).join('\n') +
+        (lastSale.empties ? '\n' + emptiesWord(lastSale.empties) + ' brought back  -' + money(lastSale.off) : '') +
         '\n\nTotal ' + money(lastSale.total) + ' \u00b7 paid by ' + lastSale.methodName + '\nThank you!';
       window.open('https://wa.me/' + n + '?text=' + encodeURIComponent(text), '_blank', 'noopener');
       SF.closeSheet();
@@ -1074,7 +1115,9 @@
           lastSale.lines.map(function (l) {
             return '<div class="rowitem"><div class="who"><b>' + l.qty + ' \u00d7 ' + esc(l.name) + '</b></div>' +
               '<span class="amt">' + money(l.total) + '</span></div>';
-          }).join('') + '</div>' +
+          }).join('') +
+          (lastSale.empties ? '<div class="rowitem"><div class="who"><b>' + emptiesWord(lastSale.empties) + ' brought back</b></div>' +
+            '<span class="amt">-' + money(lastSale.off) + '</span></div>' : '') + '</div>' +
         '<div class="notice warn" style="border-radius:10px;margin-bottom:14px;display:block;text-align:left">' +
           'The stock goes back on the shelf and the sale comes off the takings. If they paid, give the ' +
           'money back yourself: the app cannot do that.</div>' +
@@ -1127,16 +1170,17 @@
     recordSale: function (sure) {
       if (payFor) {
         // A pre-order: mark it paid (and handed over, where there is no Collect step).
-        var o = payFor, back = method === 'cash' ? Math.round((tendered - o.total) * 100) / 100 : 0;
-        payFor = null;
-        SFT.pay(o.no, method);
+        var o = payFor, due = dueNow(), back = method === 'cash' ? Math.round((tendered - due) * 100) / 100 : 0;
+        var brought = empties, less = offNow();
+        payFor = null; empties = 0;
+        SFT.pay(o.no, method, brought, less);
         SF.closeSheet();
         if (back > 0) {
           SF.openSheet('<div class="give"><i>Give change</i><b>' + money(back) + '</b>' +
-            '<span>' + esc(o.customer) + ' · ' + money(o.total) + ' · ' + money(tendered) +
+            '<span>' + esc(o.customer) + ' · ' + money(due) + ' · ' + money(tendered) +
             ' received</span></div>' +
             '<button class="block" onclick="SF.closeSheet()">Done</button>');
-        } else SF.toast('Paid — ' + money(o.total));
+        } else SF.toast('Paid — ' + money(due));
         return;
       }
       if (!cart.length) return;
@@ -1150,7 +1194,9 @@
         return;
       }
       var soldKey = cartKey();
-      var t = cartTotals();
+      // What was paid: the goods, less anything for empty bottles.
+      var brought = empties, less = offNow(), t = { total: dueNow() };
+      empties = 0;
       var change = method === 'cash' ? Math.round((tendered - t.total) * 100) / 100 : 0;
       var how = method;
       var lines = cart.map(function (l) {
@@ -1163,12 +1209,14 @@
       cart = [];
       var till = SF.state.data.till || {};
       var at = SF.sellingAt();
-      lastSale = { total: t.total, method: how, when: new Date(),
+      lastSale = { total: t.total, empties: brought, off: less, method: how, when: new Date(),
                    methodName: { cash: 'cash', card: 'card', eft: 'EFT' }[how],
                    market: at && at.id !== 'HOME' ? at.name : '',
                    opId: SF.uid('sale'), marketId: till.marketId, cart: snapshot,
                    lines: snapshot.map(function (l) { return { name: l.name, qty: l.qty, unit: l.unit, total: l.total }; }) };
-      SF.write('sell', { lines: lines, marketId: sellAt() || till.marketId, paid: how }, function () {
+      var body = { lines: lines, marketId: sellAt() || till.marketId, paid: how };
+      if (brought) body.returned = brought;
+      SF.write('sell', body, function () {
         applySale(lastSale, 1);
         var till = SF.state.data.till;
         if (till && till.recent && at && !at.date) {
@@ -1194,14 +1242,16 @@
       }
     },
 
-    pay: function (no, how) {
-      var handOver = !SF.collectOn();
-      SF.write('markPaid', { orderNo: no, paid: how || 'cash' }, function () {
+    pay: function (no, how, brought, less) {
+      var handOver = !SF.collectOn(), body = { orderNo: no, paid: how || 'cash' };
+      if (brought) body.returned = brought;
+      var paidFor = function (o) { if (brought) o.total = Math.round((o.total - less) * 100) / 100; return o; };
+      SF.write('markPaid', body, function () {
         var till = SF.state.data.till, q = SF.state.data.collect;
         if (till) {
           for (var i = 0; i < till.unpaid.length; i++) {
             if (till.unpaid[i].no === no) {
-              var o = till.unpaid.splice(i, 1)[0];
+              var o = paidFor(till.unpaid.splice(i, 1)[0]);
               till.totals.takings += o.total; till.totals.units += o.units;
               till.totals.orders += 1; till.totals.preTotal += o.total;
               till.totals.preCount += 1;
@@ -1210,12 +1260,12 @@
           }
           // For another market: its takings are not this screen's.
           var e = indexOfNo(till.elsewhere, no);
-          if (e > -1) { if (handOver) till.elsewhere.splice(e, 1); else till.elsewhere[e].status = 'paid'; }
+          if (e > -1) { if (handOver) till.elsewhere.splice(e, 1); else paidFor(till.elsewhere[e]).status = 'paid'; }
         }
         if (q) {
           for (var j = 0; j < q.unpaid.length; j++) {
             if (q.unpaid[j].no === no) {
-              var oo = q.unpaid.splice(j, 1)[0];
+              var oo = paidFor(q.unpaid.splice(j, 1)[0]);
               oo.status = handOver ? 'collected' : 'paid';
               if (handOver) { q.done.unshift(oo); break; }
               q.waiting.push(oo);
@@ -1424,7 +1474,7 @@
           '<div class="sub">They join the queue once the money is in.</div>' +
           (q.unpaid.length ? q.unpaid.map(function (o) {
             return row('!', 'var(--warn)', o,
-              '<button class="ok sm" onclick="SFT.pay(\'' + o.no + '\')">Paid</button>', true);
+              '<button class="ok sm" onclick="SFT.' + (bottleEach() ? 'payOrder' : 'pay') + '(\'' + o.no + '\')">Paid</button>', true);
           }).join('') : '<div class="empty">Everyone who ordered ahead has paid.</div>') + '</div>',
         courier: find + none + courierCards(cr),
         done: find + none + '<div class="card"><h2>Handed over</h2>' +

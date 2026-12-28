@@ -85,6 +85,9 @@ window.SFC = {
           '<div class="sum"><span>Should be in the tin</span><b class="num">' +
             SF.money(d.expectedInTin) + '</b></div>' +
         '</div>' +
+        (d.bottles && d.bottles.n
+          ? '<div class="muted small" style="margin-top:8px">' + SF.money(d.bottles.off) + ' was given off for ' +
+            d.bottles.n + ' empty bottle' + (d.bottles.n === 1 ? '' : 's') + '. It is already out of these amounts.</div>' : '') +
         '<div class="ledger" style="margin-top:14px">' +
           (d.card === undefined      // a server that has not updated yet sends the two together
             ? '<div><span>Card and EFT, not in the tin</span><b class="num">' + SF.money(d.other) + '</b></div>'

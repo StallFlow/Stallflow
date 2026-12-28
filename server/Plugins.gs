@@ -212,11 +212,12 @@ SF.definePlugin({
   actions: {
     'cashup.expected': function (p) {
       var market = SF.cashupMarket(p);
-      var cash = 0, card = 0, eft = 0, other = 0, names = {};
+      var cash = 0, card = 0, eft = 0, other = 0, names = {}, sold = [];
       SF.markets().forEach(function (m) { names[m.id] = m.name; });
       SF.orders().forEach(function (o) {
         if (o.marketId !== market) return;
         if (o.status !== 'paid' && o.status !== 'collected') return;
+        sold.push(o);
         // Card and EFT never reach the tin. A payments plugin may still say otherwise.
         var method = SF.filter('order.method', o.paid, { orderNo: o.no });
         if (method === 'cash') { cash += o.total; return; }
@@ -228,6 +229,7 @@ SF.definePlugin({
       var mk = SF.markets().filter(function (m) { return m.id === market; })[0];
       return { ok: true, marketId: market, marketName: mk ? mk.name : market,
                done: !!mk && mk.status === SF.CASHED, cash: cash, other: other, card: card, eft: eft,
+               bottles: SF.bottlesIn(sold),
                float: Number(s.float) || 0,
                expectedInTin: cash + (Number(s.float) || 0),
                tolerance: Number(s.tolerance) || 0,
@@ -431,6 +433,9 @@ function sfExport() {
       out.push([o.no, o.time, o.marketId, o.channel, o.customer, l.name, l.type,
                 l.units || l.qty, l.unit || 'each', l.total, o.status]);
     });
+    // So the lines still add up to what was paid.
+    if (o.returned) out.push([o.no, o.time, o.marketId, o.channel, o.customer, 'Empty bottles brought back',
+                              'returned', o.returned.n, 'each', -o.returned.off, o.status]);
   });
   // Through SF.safe: a customer named "=IMAGE(…)" must stay text, not become a formula.
   s.getRange(1, 1, out.length, head.length).setValues(out.map(function (row) { return row.map(SF.safe); }));

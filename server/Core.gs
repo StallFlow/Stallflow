@@ -18,7 +18,7 @@
 var SF = SF || {};
 
 SF.VERSION = '2.0.0';
-SF.SCHEMA = 15;                       // bump when SHEETS changes; see MIGRATIONS
+SF.SCHEMA = 16;                       // bump when SHEETS changes; see MIGRATIONS
 SF.TZ = 'Africa/Johannesburg';
 
 /* =========================================================================
@@ -34,7 +34,7 @@ SF.SHEETS = {
   movements: ['When', 'ProductId', 'Qty', 'Type', 'Ref', 'MarketId'],
   orders:    ['OrderNo', 'When', 'MarketId', 'Channel', 'Customer', 'Phone', 'Lines',
               'Units', 'Total', 'Cost', 'Status', 'PaidAt', 'CollectedAt', 'Note', 'Consent',
-              'Paid', 'Delivery'],
+              'Paid', 'Delivery', 'Returned'],
   markets:   ['MarketId', 'Name', 'Date', 'Location', 'Status', 'Note', 'Orders', 'Archived'],
   expenses:  ['ExpenseId', 'MarketId', 'Description', 'Amount', 'Category', 'When'],
   ops:       ['OpId', 'When', 'Action', 'Result'],
@@ -647,6 +647,11 @@ SF.MIGRATIONS = [
         if (id && !seen[id]) { seen[id] = true; return; }
         SF.setCell('expenses', x._row, 'ExpenseId', SF.nextExpenseId());
       });
+    } },
+  { to: 16, what: 'Add Returned to Orders for empty bottles brought back', run: function () {
+      // One new heading at the end; blank means no empties came back with that sale.
+      var s = SF.sheet('orders'), col = SF.SHEETS.orders.indexOf('Returned') + 1;
+      if (String(s.getRange(1, col).getValue()) !== 'Returned') s.getRange(1, col).setValue('Returned');
     } }
 ];
 
