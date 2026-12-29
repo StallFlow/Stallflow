@@ -868,7 +868,7 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
       ['stock', 'stock', 'count'], ['stock', 'stock', 'history'],
       ['numbers', 'numbers', 'today'], ['numbers', 'numbers', 'costs'],
       ['numbers', 'numbers', 'all'], ['numbers', 'numbers', 'new'],
-      ['labels'], ['stocktake'], ['settings'], ['people'], ['health'], ['report']];
+      ['labels'], ['stocktake'], ['clients'], ['settings'], ['people'], ['health'], ['report']];
     const wide = [];
     // The smallest phones in use (320 wide, the first iPhone SE) at normal text,
     // and an ordinary small phone (360) with large text.
@@ -3214,9 +3214,93 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     await env.ctx.close(); await plain.ctx.close();
   });
 
+  const clientsOn = (SF) => SF.set('clientsOn', 'yes');
+  const ringOne = async (page) => {
+    await page.click('.tile:has-text("Apricot Jam")'); await page.click('.takebtn');
+    await page.click('.cash button:has-text("R100")'); await page.click('#doSale');
+  };
+  const quiet = (page) => page.waitForFunction(() => !SF.outbox.pending().length && !SF.state.syncing);
+
+  await test('Clients: saved after a sale, only when they agree, offline too, and nothing stays on the phone', async () => {
+    const env = await phone({ role: 'cashier', hash: '#till', seed: clientsOn }), page = env.page;
+    await page.setViewportSize({ width: 320, height: 640 });
+    env.offline = true;
+    await ringOne(page);
+    await shot(page, 'client-change');
+    await page.click('.sheet button:has-text("Next sale")');
+    await page.click('.lastsale button:has-text("Save client")');
+    assert.strictEqual(await page.isChecked('#clok'), false, 'never ticked for them');
+    assert.strictEqual(await page.isChecked('#clsp'), false);
+    await page.fill('#clph', '082 555 0101'); await page.fill('#clnm', 'Test Thandi');
+    assert.ok(await noWide(page) <= 0); await shot(page, 'client-save');
+    await page.click('#clsave');
+    assert.ok(/tick that they agree/.test(await page.textContent('#toast')));
+    await page.check('#clok'); await page.click('#clsave');
+    assert.strictEqual(await page.locator('.lastsale button:has-text("Save client")').count(), 0, 'asked once');
+    assert.ok(/client saved/.test(await page.textContent('.lastsale'))); await shot(page, 'client-saved');
+    env.offline = false;
+    await page.evaluate(() => SF.sync()); await quiet(page);
+    assert.strictEqual(env.SF.rows('clients').length, 1);
+    assert.strictEqual(env.SF.rows('orders')[0].Client, 'C0001');
+    assert.ok(!(await page.evaluate(() => /Thandi|5550101|555 0101/.test(JSON.stringify(localStorage)))), 'gone from the phone once it is up');
+    assert.strictEqual(env.actions.indexOf('clients'), -1, 'a helper\'s phone never asks for the list');
+    await page.evaluate(() => { location.hash = 'more'; }); await page.waitForSelector('.sheet');
+    assert.ok(!/Clients/.test(await page.textContent('.sheet')));
+    assert.deepStrictEqual(env.pageErrors || [], []);
+    await env.ctx.close();
+  });
+
+  await test('Clients: found again at the next sale, corrected, and removed for good', async () => {
+    const env = await phone({ hash: '#till', seed: clientsOn }), page = env.page;
+    await page.setViewportSize({ width: 320, height: 640 });
+    await ringOne(page);
+    await page.click('.sheet button:has-text("Save client")');          // straight from the change
+    await page.fill('#clph', '082 555 0101'); await page.fill('#clnm', "Thandi O'Test");
+    await page.check('#clok'); await page.check('#clsp'); await page.click('#clsave'); await quiet(page);
+    await ringOne(page); await page.click('.sheet button:has-text("Save client")');
+    await page.waitForFunction(() => !SF.state.syncing);
+    await page.waitForTimeout(400);
+    await page.fill('#clnm', 'than'); await page.waitForSelector('.clhit');
+    assert.ok(!/082 ?555/.test(await page.textContent('#clhits')), 'only the end of the number faces the customer');
+    await shot(page, 'client-again');
+    await page.click('.clhit'); await quiet(page);
+    assert.strictEqual(env.SF.rows('clients').length, 1);
+    await page.evaluate(() => SF.go('clients')); await page.waitForSelector('.clientrow');
+    assert.ok(/2 visits/.test(await page.textContent('.clientrow')) && /wants specials/.test(await page.textContent('.clientrow')));
+    assert.ok(await noWide(page) <= 0); await shot(page, 'clients-list');
+    await page.click('.clientrow');
+    assert.ok(/Apricot Jam2/.test(await page.textContent('.sheet')) && /Test Market/.test(await page.textContent('.sheet'))); await shot(page, 'client-one');
+    await page.click('.sheet button:text-is("Change")');
+    await page.fill('#clph', '083 555 0101'); await page.click('.sheet button:text-is("Save")'); await quiet(page);
+    assert.strictEqual(env.SF.rows('clients')[0].Phone, '083 555 0101'); assert.strictEqual(env.SF.rows('specials')[0].Phone, '083 555 0101');
+    await page.click('.clientrow'); await page.click('.sheet button:text-is("Remove")'); await shot(page, 'client-remove');
+    await page.click('#clgone'); await quiet(page);
+    assert.strictEqual(await page.locator('.clientrow').count(), 0);
+    assert.ok(!/Thandi|555 0101/.test(JSON.stringify(Object.values(env.sheets).map((s) => s.rows))));
+    assert.strictEqual(env.SF.orders().length, 2, 'the sales stay');
+    assert.ok(!(await page.evaluate(() => /Thandi|555 0101/.test(JSON.stringify(localStorage)))), 'the list was never kept on the phone');
+    assert.deepStrictEqual(env.pageErrors || [], []);
+    await env.ctx.close();
+  });
+
+  await test('Clients: a stall without the list sees no sign of it, and Settings switches it on', async () => {
+    const env = await phone({ hash: '#till' }), page = env.page;
+    await ringOne(page);
+    assert.strictEqual(await page.locator('.sheet button:has-text("Save client")').count(), 0);
+    await page.click('.sheet button:has-text("Next sale")');
+    assert.strictEqual(await page.locator('.lastsale button:has-text("Save client")').count(), 0);
+    await page.evaluate(() => { location.hash = 'more'; }); await page.waitForSelector('.sheet');
+    assert.ok(!/Clients/.test(await page.textContent('.sheet'))); await page.evaluate(() => SF.closeSheet());
+    await page.evaluate(() => SF.go('settings'));
+    await page.click('.card:has(h2:has-text("Client list")) button:has-text("Switch on")'); await quiet(page);
+    assert.strictEqual(env.SF.clientsOn(), true);
+    await page.evaluate(() => SF.go('till')); await page.waitForSelector('.lastsale button:has-text("Save client")');
+    await env.ctx.close();
+  });
+
   await test('no page errors anywhere in the run', async () => {
     const env = await phone({ hash: '#numbers' });
-    for (const h of ['#till', '#collect', '#stock', '#labels', '#numbers', '#settings', '#health', '#report']) {
+    for (const h of ['#till', '#collect', '#stock', '#labels', '#numbers', '#clients', '#settings', '#health', '#report']) {
       await env.page.goto(base + h); await settle(env.page, 500);
     }
     for (const q of ['', '?m=home', '?m=M01', '?m=nonsense']) await customer(env, q);

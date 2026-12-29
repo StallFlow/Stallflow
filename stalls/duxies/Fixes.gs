@@ -273,6 +273,15 @@ function sfDataFixes() {
       SF.set('bottleOn', 'yes');
       return true;
     }
+  }, {
+    id: 'client-list-on',
+    what: 'The client list, switched on',
+    // Saves a client after a sale, only when they agree. Switch it off under More › Settings.
+    run: function () {
+      if (String(SF.get('clientsOn', '')) !== '') return false;
+      SF.set('clientsOn', 'yes');
+      return true;
+    }
   }];
 }
 

@@ -390,6 +390,17 @@ details.card summary{cursor:pointer;padding:6px 0;font-size:16px}
 .lastsale{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
   margin:0 0 10px;padding:8px 12px;border-radius:12px;background:var(--surface-2);font-size:14.5px}
 .lastsale .acts{display:flex;gap:8px;flex-wrap:wrap}
+/* Clients (clients.js): a whole row is the button, so it is easy to hit */
+.clientrow{display:flex;align-items:center;gap:12px;width:100%;padding:12px 0;min-height:var(--tap);text-align:left;
+  background:none;border:0;border-bottom:1px solid var(--rule);border-radius:0;color:var(--ink);box-shadow:none;font:inherit}
+.clientrow .who{flex:1;min-width:0;overflow-wrap:anywhere}
+.clientrow .who b{display:block}
+.clientrow .who span{display:block;font-size:13px;color:var(--muted)}
+.clientrow .amt{font-family:var(--mono);font-weight:800;white-space:nowrap}
+.clhit{margin-top:6px;text-align:left}
+.check.agree{align-items:flex-start;font-weight:500;font-size:15.5px;line-height:1.4;margin-top:14px;color:var(--ink);
+  text-transform:none;letter-spacing:0}
+.agree input{width:24px;height:24px;min-height:0;flex:none;margin:0;accent-color:var(--brand)}
 /* Which market this phone sells at: green when it is today's, amber when not */
 .sellbanner{margin:0 0 10px;padding:10px 14px;border-radius:14px;border:2px solid var(--ok,#2e8b57);
   background:var(--surface-2);display:grid;gap:2px;overflow-wrap:anywhere}

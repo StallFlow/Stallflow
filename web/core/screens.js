@@ -116,12 +116,17 @@
       }).join('') + '</div>';
   }
 
+  /** The stall keeps a client list, and nobody is saved with the last sale yet. */
+  function canSaveClient() { return !!(lastSale && !lastSale.client && window.SFClients && SFClients.on()); }
+
   /** The last sale, with a way to send the customer a receipt on WhatsApp. */
   function lastSaleBar() {
     if (!lastSale) return '';
     return '<div class="lastsale"><span>Last sale <b>' + money(lastSale.total) + '</b> · ' +
-      esc(lastSale.methodName) + '</span>' +
-      '<span class="acts"><button class="ghost sm" onclick="SFT.receipt()">Send receipt</button>' +
+      esc(lastSale.methodName) + (lastSale.client ? ' · client saved' : '') + '</span>' +
+      '<span class="acts">' +
+      (canSaveClient() ? '<button class="ghost sm" onclick="SFT.saveClient()">Save client</button>' : '') +
+      '<button class="ghost sm" onclick="SFT.receipt()">Send receipt</button>' +
       (lastSale.opId && isoDay(lastSale.when) === dayToday()
         ? '<button class="ghost sm" onclick="SFT.undo()">Undo</button>' : '') + '</span></div>';
   }
@@ -1080,6 +1085,8 @@
       SFT.paintChange();
     },
 
+    saveClient: function () { SFClients.open(lastSale); },
+
     /** Ask for the customer's WhatsApp number; it opens WhatsApp and is not kept anywhere. */
     receipt: function () {
       if (!lastSale) return;
@@ -1233,7 +1240,8 @@
           '<div class="give"><i>Give change</i><b>' + money(change) + '</b>' +
           '<span>' + money(t.total) + ' sale · ' + money(tendered) + ' received</span>' +
           (lastSale.market ? '<span>at ' + esc(lastSale.market) + '</span>' : '') + '</div>' +
-          '<button class="block" onclick="SF.closeSheet()">Next sale</button>');
+          '<button class="block" onclick="SF.closeSheet()">Next sale</button>' +
+          (canSaveClient() ? '<button class="quiet block" style="margin-top:6px" onclick="SFT.saveClient()">Save client</button>' : ''));
       } else {
         SF.closeSheet();
         SF.toast((SF.state.online ? 'Sold — ' + money(t.total)
