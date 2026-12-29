@@ -336,8 +336,11 @@ function paintBasket(){
 /** Money off for empties is given at the stall when they pay, never on this page. */
 function rand(n){ return 'R' + (n % 1 ? Number(n).toFixed(2) : n); }
 function emptiesLine(){
+  // A stall that sells jam says the offer needs one; for any other stall the words would be wrong.
+  var jam = DATA.products.some(function(p){ return /\bjams?\b/i.test(p.category || ''); });
   return DATA.bottleOff > 0
-    ? '<div class="empties">Bring back your empty bottle and get <b>' + rand(DATA.bottleOff) + ' off</b>.</div>' : '';
+    ? '<div class="empties">Bring back your empty bottle and get <b>' + rand(DATA.bottleOff) + ' off</b>' +
+      (jam ? ' when you buy a jam' : '') + '.</div>' : '';
 }
 
 function hero(withMarket){
