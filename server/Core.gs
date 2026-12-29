@@ -18,7 +18,7 @@
 var SF = SF || {};
 
 SF.VERSION = '2.0.0';
-SF.SCHEMA = 16;                       // bump when SHEETS changes; see MIGRATIONS
+SF.SCHEMA = 17;                       // bump when SHEETS changes; see MIGRATIONS
 SF.TZ = 'Africa/Johannesburg';
 
 /* =========================================================================
@@ -34,7 +34,7 @@ SF.SHEETS = {
   movements: ['When', 'ProductId', 'Qty', 'Type', 'Ref', 'MarketId'],
   orders:    ['OrderNo', 'When', 'MarketId', 'Channel', 'Customer', 'Phone', 'Lines',
               'Units', 'Total', 'Cost', 'Status', 'PaidAt', 'CollectedAt', 'Note', 'Consent',
-              'Paid', 'Delivery', 'Returned'],
+              'Paid', 'Delivery', 'Returned', 'Client'],
   markets:   ['MarketId', 'Name', 'Date', 'Location', 'Status', 'Note', 'Orders', 'Archived'],
   expenses:  ['ExpenseId', 'MarketId', 'Description', 'Amount', 'Category', 'When'],
   ops:       ['OpId', 'When', 'Action', 'Result'],
@@ -50,6 +50,8 @@ SF.SHEETS = {
   countlines: ['CountId', 'Location', 'Submission', 'ProductId', 'Qty', 'By', 'When'],
   // Customers who asked to hear about specials: a consent of its own, never part of an order.
   specials:  ['Id', 'Name', 'Phone', 'ConsentAt', 'Status', 'RemovedAt'],
+  // Clients who agreed to be saved at the till. An order points at one by its id only (Client).
+  clients:   ['Id', 'Name', 'Phone', 'ConsentAt', 'Status', 'RemovedAt'],
   // What the back label says, one row per product name (the same for every size).
   labelinfo: ['Name', 'Ingredients', 'Allergens', 'Storage', 'Months', 'UpdatedAt', 'UpdatedBy']
 };
@@ -652,6 +654,12 @@ SF.MIGRATIONS = [
       // One new heading at the end; blank means no empties came back with that sale.
       var s = SF.sheet('orders'), col = SF.SHEETS.orders.indexOf('Returned') + 1;
       if (String(s.getRange(1, col).getValue()) !== 'Returned') s.getRange(1, col).setValue('Returned');
+    } },
+  { to: 17, what: 'Add the Clients tab, and Client to Orders', run: function () {
+      // One new heading at the end; blank means nobody was saved with that sale, which is every older one.
+      SF.sheet('clients');
+      var s = SF.sheet('orders'), col = SF.SHEETS.orders.indexOf('Client') + 1;
+      if (String(s.getRange(1, col).getValue()) !== 'Client') s.getRange(1, col).setValue('Client');
     } }
 ];
 

@@ -1,6 +1,6 @@
 # Where things stand
 
-_Last updated 28 December 2026._
+_Last updated 29 December 2026._
 
 ## Live
 
@@ -56,6 +56,8 @@ the same server and sheet. Leave it alone; give people the new links.
 - The order page shows gift boxes first, has its own link preview, and shows the product photos
   in `stalls/<slug>/photos/`. Duxie's has 15 so far (12 jams and marmalades, 3 biscuits).
 - **More › Specials list**: customers who ticked the optional specials box when ordering.
+- **Clients** (More › Clients, owner and manager): people saved with **Save client** after a till sale, when they
+  agree, with what they bought. Pre-orders are not linked to a client yet. Switch it on or off under More › Settings.
 - **More › QR labels › Back**: a back label with ingredients, allergens, batch and best before. The
   maker still has to supply the words.
 

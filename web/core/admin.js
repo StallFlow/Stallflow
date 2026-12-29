@@ -179,6 +179,19 @@
       '</div></div>';
   }
 
+  /** Settings: the client list. A server that has not updated yet sends nothing. */
+  function clientsCard(x) {
+    if (!x) return '';
+    return '<div class="card"><h2>Client list</h2>' +
+      '<div class="toggle" style="margin:0"><div><div class="t">Save clients at the till ' + (x.on ? 'on' : 'off') + '</div>' +
+      '<div class="s">' + (x.on
+        ? 'After a sale you can save who bought, if they agree. See them under More, then Clients. Switching off hides ' +
+          'the list but keeps it: remove people first if they asked for that.'
+        : 'After a sale, save a name and number when the client agrees, and see what they buy.') +
+      '</div></div><button class="' + (x.on ? 'bad' : 'ok') + ' sm" onclick="SFA.setClients(' + !x.on + ')">' +
+      (x.on ? 'Switch off' : 'Switch on') + '</button></div></div>';
+  }
+
   /** Settings: money off for every empty bottle brought back. A server that has not updated yet sends nothing. */
   function bottleCard(x) {
     if (!x) return '';
@@ -690,7 +703,7 @@
       SFA.specialsMsg = 'Hi from ' + shop + '. \n\nReply STOP and we will not message you again.';
     }
     return '<div class="card"><h2>Specials list</h2>' +
-      '<div class="sub">Customers who ticked "tell me about specials" when they ordered. Message only these ' +
+      '<div class="sub">Customers who asked to hear about specials, when they ordered or at the till. Message only these ' +
         'people, and only about specials. If someone says stop, tap <b>Take off</b>: their name and number are wiped.</div>' +
       '<div class="field"><label for="spmsg">Message</label><textarea id="spmsg" rows="5" ' +
         'oninput="SFA.specialsMsg=this.value">' + esc(SFA.specialsMsg) + '</textarea>' +
@@ -757,6 +770,7 @@
             'onclick="SFA.setCollect(' + (b.collect ? 'false' : 'true') + ')">' +
             (b.collect ? 'Switch off' : 'Switch on') + '</button></div></div>' +
         bottleCard(b.bottles) +
+        clientsCard(b.clients) +
 
         (b.auth && b.auth.google
           ? '<div class="card"><h2>Who can do what</h2>' +
@@ -934,6 +948,8 @@
     saveLabelLook: 'The label look',
     undoSale: 'Undoing a sale', cancelOrder: 'Cancelling an order',
     reopenMarket: 'Reopening a market', 'cashup.record': 'A cash-up',
+    saveClient: 'Saving a client', editClient: 'A change to a client', removeClient: 'Removing a client',
+    setClients: 'Switching the client list on or off',
     saveBottles: 'Money off for empty bottles', saveCourier: 'Courier to you', markSent: 'Sending an order by courier',
     editMarket: 'Changing a market', setMarketOrders: 'Pre-orders for one market',
     archiveMarket: 'Archiving a market', deleteMarket: 'Deleting a market'
@@ -1311,6 +1327,11 @@
       SF.write('setCollectStep', { on: on }, function () { SF.state.boot.collect = on; });
       SF.ls.set('sf.boot', SF.state.boot);
       SF.toast(on ? 'Collect screen is on' : 'Collect screen is off: Paid hands the order over');
+    },
+    setClients: function (on) {
+      SF.write('setClients', { on: on }, function () { SF.state.boot.clients.on = on; });
+      SF.ls.set('sf.boot', SF.state.boot);
+      SF.toast(on ? 'You can save clients after a sale' : 'The client list is off');
     },
     saveBottles: function (on) {
       var each = Number(SF.el('bte').value);

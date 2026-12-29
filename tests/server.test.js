@@ -501,7 +501,7 @@ test('a stall data fix runs once, only changes what is still as it was, and neve
   SF.append('markets', { MarketId: 'M03', Name: 'Blairegowrie Church Market', Date: day(0), Location: 'Christ Church Blairgowrie, Gordon Avenue', Status: 'planned' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'stalls', 'duxies', 'Fixes.gs'), 'utf8'), ctx);
   const row = () => SF.rows('markets').filter((m) => m.MarketId === 'M03')[0];
-  assert.strictEqual(SF.runDataFixes().length, 4, 'the one-off fixes ran, and the gift boxes that need no named jar');
+  assert.strictEqual(SF.runDataFixes().length, 5, 'the one-off fixes ran, and the gift boxes that need no named jar');
   assert.strictEqual(JSON.stringify(SF.bottles()), '{"on":true,"each":5}');
   assert.strictEqual(row().Name, 'Blairegowrie Craft Market');
   assert.ok(/Domus Dei Campus, 39 Malcolm Road/.test(row().Location), row().Location);
@@ -2509,6 +2509,164 @@ test('schema 16 adds the Returned heading to Orders and leaves older orders as t
   assert.ok(done.some((d) => /^16:/.test(d)), done.join(' | '));
   assert.strictEqual(sheets.Orders.rows[0][17], 'Returned');
   assert.strictEqual(SF.orders()[0].total, 70); assert.strictEqual(SF.orders()[0].returned, null);
+});
+
+console.log('\nclients');
+
+const clientShop = () => {
+  const env = shop(day(0)), SF = env.SF;
+  env.tok = ownerTok(SF); env.helper = as(SF, 'cashier', '5555');
+  SF.dispatch('setClients', { token: env.tok, opId: 'on', on: true });
+  env.do = (action, body, token) => SF.dispatch(action, Object.assign({ token: token || env.tok, opId: 'c' + (op++) }, body));
+  env.sell = (opId, qty) => SF.dispatch('sell', { token: env.tok, opId, marketId: 'M01', paid: 'cash', lines: [{ id: 'P01', qty: qty || 1 }] });
+  env.save = (saleOp, extra, token) => env.do('saveClient', Object.assign({ saleOp, name: 'Test Thandi', phone: '082 555 0101', agreed: true }, extra), token);
+  env.list = () => SF.dispatch('clients', { token: env.tok }).data.people;
+  return env;
+};
+const everywhereBut = (sheets, skip) => JSON.stringify(Object.keys(sheets).filter((k) => skip.indexOf(k) === -1).map((k) => sheets[k].rows));
+
+test('a stall that never switched the client list on keeps nobody, whatever a phone sends', () => {
+  const { SF } = shop(day(0)), tok = ownerTok(SF);
+  assert.strictEqual(SF.dispatch('boot', { token: tok }).data.clients.on, false);
+  SF.dispatch('sell', { token: tok, opId: 's', marketId: 'M01', lines: [{ id: 'P01', qty: 1 }] });
+  const r = SF.dispatch('saveClient', { token: tok, opId: 'c', saleOp: 's', name: 'Test Thandi', phone: '0825550101', agreed: true });
+  assert.strictEqual(r.ok, false); assert.strictEqual(SF.rows('clients').length, 0);
+});
+
+test('a client is saved only with a name, a number and their agreement, which is dated', () => {
+  const env = clientShop(), { SF } = env;
+  env.sell('s1');
+  [{ agreed: false }, { agreed: undefined }, { agreed: 'yes' }, { name: ' ' }, { phone: '12' }, { phone: '' }, { phone: 'none' }].forEach((x) =>
+    assert.strictEqual(env.save('s1', x).ok, false, JSON.stringify(x)));
+  assert.strictEqual(SF.rows('clients').length, 0);
+  const then = Date.now() - 2 * 864e5;
+  assert.strictEqual(env.save('s1', { at: then }).ok, true);
+  assert.strictEqual(SF.rows('clients')[0].ConsentAt.getTime(), then, 'the day they agreed, not the day the signal came back');
+  [Date.now() + 9e8, 5, 'x', null].forEach((at, i) => {
+    env.save('s1', { at, phone: '082 555 020' + i });
+    assert.ok(Math.abs(SF.rows('clients')[i + 1].ConsentAt.getTime() - Date.now()) < 5000, 'a clock that makes no sense: ' + at);
+  });
+});
+
+test('the same number is the same client, however it is typed, and their sales add up', () => {
+  const env = clientShop(), { SF } = env;
+  env.sell('s1', 2); env.sell('s2', 1); env.sell('s3', 1); env.sell('s4', 3);
+  env.save('s1'); env.save('s2', { phone: '+27 82 555 0101', name: 'T' + 'handi' });
+  env.do('saveClient', { saleOp: 's3', clientId: 'C0001' });
+  const l = env.list();
+  assert.strictEqual(l.length, 1); assert.strictEqual(l[0].name, 'Test Thandi', 'as first saved');
+  assert.strictEqual([l[0].visits, l[0].spent, l[0].items[0].qty, l[0].sales.length].join(), '3,280,4,3');
+  assert.strictEqual(env.do('saveClient', { saleOp: 's4', clientId: 'C9' }).ok, false);
+  assert.strictEqual(SF.dispatch('undoSale', { token: env.tok, opId: 'u', saleOp: 's1' }).ok, true);
+  assert.strictEqual(env.list()[0].visits, 2, 'an undone sale was not bought');
+  assert.strictEqual(SF.dispatch('till', { token: env.tok }).data.totals.takings, 70 * 5);
+});
+
+test('sent twice saves once; a sale the shop refused still keeps the client who agreed', () => {
+  const env = clientShop(), { SF } = env;
+  env.sell('s1');
+  const body = { token: env.tok, opId: 'same', saleOp: 's1', name: 'Test Thandi', phone: '0825550101', agreed: true };
+  SF.dispatch('saveClient', body); SF.dispatch('saveClient', body);
+  assert.strictEqual(SF.rows('clients').length, 1);
+  assert.strictEqual(env.save('never', { phone: '0825550102' }).linked, false);
+  assert.strictEqual(env.list().length, 2);
+});
+
+test('whoever sells may save a client; only an owner or manager sees, changes or removes them', () => {
+  const env = clientShop(), { SF } = env;
+  env.sell('s1');
+  assert.strictEqual(env.save('s1', {}, env.helper).ok, true);
+  const viewer = as(SF, 'viewer', '6666'), manager = as(SF, 'manager', '7777');
+  assert.strictEqual(env.save('s1', {}, viewer).code, 'forbidden');
+  [env.helper, viewer].forEach((t) => ['clients', 'editClient', 'removeClient', 'setClients'].forEach((a) =>
+    assert.strictEqual(env.do(a, { id: 'C0001' }, t).code, 'forbidden', a)));
+  assert.strictEqual(SF.dispatch('clients', { token: manager }).data.people.length, 1);
+  assert.strictEqual(SF.dispatch('clients', {}).code, 'auth', 'never without signing in');
+});
+
+test('agreeing to be saved is not agreeing to specials, which stay one list', () => {
+  const env = clientShop(), { SF } = env;
+  const special = () => SF.rows('specials').filter((r) => r.Status === 'on').map((r) => r.Name + ' ' + r.Phone).join();
+  env.sell('s1'); env.save('s1');
+  assert.strictEqual(special(), ''); assert.strictEqual(env.list()[0].specials, false);
+  env.save('s1', { specials: true });
+  assert.strictEqual(special(), 'Test Thandi 082 555 0101'); assert.strictEqual(env.list()[0].specials, true);
+  // corrected in one place, right in both, and never there twice
+  assert.strictEqual(env.do('editClient', { id: 'C0001', name: 'Thandi Test', phone: '083 555 0101', specials: true }).ok, true);
+  assert.strictEqual(special(), 'Thandi Test 083 555 0101');
+  env.do('editClient', { id: 'C0001', name: 'Thandi Test', phone: '083 555 0101', specials: false });
+  assert.strictEqual(special(), ''); assert.ok(!/555/.test(JSON.stringify(SF.rows('specials'))), 'wiped, not only switched off');
+  // somebody who ticked the box online keeps that when a client is corrected to their number
+  SF.addToSpecials('Online Person', '084 555 0101');
+  env.do('editClient', { id: 'C0001', name: 'Thandi Test', phone: '084 555 0101', specials: false });
+  assert.strictEqual(env.list()[0].specials, true);
+  SF.set('specialsText', 'no');
+  env.save('s1', { phone: '085 555 0101', specials: true });
+  assert.ok(!/085/.test(special()), 'a stall without a specials list never adds to one');
+});
+
+test('two clients never share a number', () => {
+  const env = clientShop();
+  env.sell('s1'); env.save('s1'); env.save('s1', { name: 'Test Pieter', phone: '0825550102' });
+  const r = env.do('editClient', { id: 'C0002', name: 'Test Pieter', phone: '+27825550101' });
+  assert.strictEqual(r.ok, false); assert.ok(!/555|Thandi|Pieter/.test(r.message));
+  assert.strictEqual(env.do('editClient', { id: 'C0002', name: 'x', phone: '0825550102' }).ok, false);
+});
+
+test('removing a client wipes them everywhere and leaves the takings alone', () => {
+  const env = clientShop(), { SF, sheets } = env;
+  env.sell('s1', 2); env.save('s1', { specials: true });
+  assert.strictEqual(SF.rows('orders')[0].Client, 'C0001');
+  assert.strictEqual(env.do('removeClient', { id: 'C0001' }).ok, true);
+  assert.ok(!/Thandi|555 ?0101/.test(everywhereBut(sheets, [])), 'no trace of the name or number in any tab');
+  assert.strictEqual(String(SF.rows('orders')[0].Client), '', 'and the sale points at nobody');
+  assert.strictEqual(SF.dispatch('till', { token: env.tok }).data.totals.takings, 140);
+  assert.strictEqual(env.list().length, 0);
+  assert.strictEqual(env.do('removeClient', { id: 'C0001' }).message, 'Not found.');
+  env.save('s1');
+  assert.strictEqual(env.list()[0].id, 'C0002', 'saved again later is a new client, and an id is never reused');
+});
+
+test('names and numbers stay on the two lists: not in sales, the audit trail, replies, backups or the connector', () => {
+  const env = clientShop(), { SF, sheets, ctx } = env;
+  env.sell('s1'); env.save('s1', { specials: true }, env.helper); env.save('s1', { phone: '12' });
+  env.do('editClient', { id: 'C0001', name: 'Thandi Test', phone: '0835550101', specials: true });
+  const leak = /Thandi|5550101|555 0101/;
+  assert.ok(!leak.test(everywhereBut(sheets, ['Clients', 'Specials'])));
+  ['till', 'queue', 'boot', 'dashboard', 'health', 'catalogue'].forEach((a) =>
+    assert.ok(!leak.test(JSON.stringify(SF.dispatch(a, { token: env.tok }))), a));
+  Object.keys(SF.ASSISTANT_TOOLS).concat(Object.keys(SF.DESIGN_TOOLS)).forEach((k) => assert.ok(!/client/i.test(k)));
+  assert.ok(!/C0001|Thandi/.test(JSON.stringify(SF.ASSISTANT_TOOLS.stallflow_sales.run({ market: 'M01' }))));
+  SF.backup({ role: 'owner' });
+  const copy = ctx.__created[0].tabs;
+  assert.ok(!('Clients' in copy) && 'Orders' in copy); assert.ok(!/C0001|Thandi/.test(JSON.stringify(copy.Orders)));
+});
+
+test('the clean-up after a market wipes the pre-order and leaves the clients', () => {
+  const env = clientShop(), { SF } = env;
+  env.sell('s1'); env.save('s1');
+  order(SF, { phone: '083 111 2222' });
+  SF.rows('markets').forEach((m) => SF.setCell('markets', m._row, 'Date', day(-2)));
+  SF.set('activeMarket', '');
+  assert.strictEqual(SF.purgeCustomers(), 1);
+  assert.strictEqual(env.list()[0].visits, 1); assert.strictEqual(env.list()[0].phone, '082 555 0101');
+});
+
+test('a name that looks like a formula is kept as text', () => {
+  const env = clientShop();
+  env.sell('s1'); env.save('s1', { name: '=IMAGE("x")' });
+  assert.strictEqual(env.sheets.Clients.rows[1][1], '\'=IMAGE("x")');
+  assert.strictEqual(env.list()[0].name, '=IMAGE("x")');
+});
+
+test('schema 17 adds the Clients tab and the Client heading, and leaves older sales as they were', () => {
+  const { SF, sheets } = shop(day(3));
+  order(SF);
+  sheets.Orders.rows.forEach((r) => { r.length = 18; }); delete sheets.Clients;
+  SF._sheets = {}; SF.set('schemaVersion', 16);
+  assert.ok(SF.migrate().some((d) => /^17:/.test(d)));
+  assert.strictEqual(sheets.Orders.rows[0][18], 'Client'); assert.strictEqual(sheets.Clients.rows[0][1], 'Name');
+  assert.strictEqual(SF.orders()[0].total, 70);
 });
 
 console.log('\nstall colours');

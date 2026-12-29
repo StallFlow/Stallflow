@@ -614,10 +614,7 @@ SF.action('removeFromSpecials', 'settings', 'write', function (p) {
   var hit = null;
   SF.rows('specials').forEach(function (r) { if (String(r.Id) === String(p.id || '')) hit = r; });
   if (!hit) return { ok: false, message: 'Not found.' };
-  SF.setCell('specials', hit._row, 'Name', '');
-  SF.setCell('specials', hit._row, 'Phone', '');
-  SF.setCell('specials', hit._row, 'Status', 'removed');
-  SF.setCell('specials', hit._row, 'RemovedAt', new Date());
+  SF.wipePerson('specials', hit._row);
   return { ok: true };
 });
 
@@ -762,6 +759,178 @@ SF.action('saveBottles', 'settings', 'write', function (p, ctx) {
   SF.set('bottleOff', each);
   SF.set('bottleOn', p.on ? 'yes' : 'no');
   SF.audit(ctx, 'saveBottles', '', (p.on ? 'on' : 'off') + ', R' + each + ' a bottle', 'ok');
+  return { ok: true };
+});
+
+/* =========================================================================
+   3d. CLIENTS
+   -------------------------------------------------------------------------
+   After a sale the till can save who bought it, if they agree: a name, a number and the day they
+   agreed (POPIA). Off unless a stall switches it on in Settings. An order never holds the name or
+   number, only the client's id, so everything else that reads orders stays free of them.
+   Agreeing to be saved is not agreeing to be messaged: specials keep their own consent and their
+   own list (3a), matched to a client by phone number, so nobody is kept twice.
+   Anyone who sells may save a client; only an owner or manager may look at, change or remove them.
+   Never in a backup, the audit trail, a refusal message, a phone's cache or a connector.
+   ========================================================================= */
+
+SF.clientsOn = function () { return String(SF.get('clientsOn', 'no')).toLowerCase() === 'yes'; };
+
+SF.action('setClients', 'settings', 'write', function (p) {
+  SF.set('clientsOn', p.on ? 'yes' : 'no');
+  return { ok: true, on: !!p.on };
+});
+
+SF.clientRows = function () {
+  return SF.rows('clients').filter(function (r) { return String(r.Status) === 'on'; });
+};
+SF.clientRow = function (id) {
+  return SF.clientRows().filter(function (r) { return String(r.Id) === String(id || ''); })[0] || null;
+};
+SF.clientByPhone = function (phone) {
+  var key = SF.phoneKey(phone);
+  return SF.clientRows().filter(function (r) { return SF.phoneKey(r.Phone) === key; })[0] || null;
+};
+
+/** A typed name and number, tidied, or what is wrong with them. The message never repeats them. */
+SF.clientDetails = function (p) {
+  var name = String(p.name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  var phone = String(p.phone || '').replace(/[^0-9+ ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 25);
+  var digits = phone.replace(/\D/g, '').length;
+  if (name.length < 2) return { ok: false, message: 'Type their name.' };
+  if (digits < 9 || digits > 15) return { ok: false, message: 'Type a working phone number.' };
+  return { ok: true, name: name, phone: phone };
+};
+
+/** The one entry on the specials list for this number, or null. */
+SF.specialsRow = function (phone) {
+  var key = SF.phoneKey(phone);
+  return SF.rows('specials').filter(function (r) {
+    return String(r.Status) === 'on' && SF.phoneKey(r.Phone) === key;
+  })[0] || null;
+};
+SF.wipePerson = function (sheet, row) {
+  SF.setCell(sheet, row, 'Name', '');
+  SF.setCell(sheet, row, 'Phone', '');
+  SF.setCell(sheet, row, 'Status', 'removed');
+  SF.setCell(sheet, row, 'RemovedAt', new Date());
+};
+
+/** The day they agreed: the phone's own clock, for a sale made with no signal, if it makes sense. */
+SF.agreedAt = function (at) {
+  var t = SF.num(at), now = Date.now();
+  return new Date(t > now - 60 * 864e5 && t < now ? t : now);
+};
+
+/**
+ * Save the client a sale was for. The phone names the sale by its opId, as undoSale does, because
+ * it may not have the order number yet. A number that is already saved is the same client.
+ */
+SF.action('saveClient', 'sell', 'write', function (p) {
+  if (!SF.clientsOn()) return { ok: false, message: 'The client list is off for this stall.' };
+  var hit = null;
+  if (p.clientId) {
+    hit = SF.clientRow(p.clientId);                       // somebody already saved, picked from the list
+    if (!hit) return { ok: false, message: 'That client is no longer on the list.' };
+  } else {
+    var d = SF.clientDetails(p);
+    if (!d.ok) return d;
+    if (p.agreed !== true) return { ok: false, message: 'Only save someone who has agreed to it.' };
+    hit = SF.clientByPhone(d.phone);                      // their name stays as it was first saved
+    if (!hit) {
+      SF.append('clients', { Id: 'C' + ('000' + (SF.rows('clients').length + 1)).slice(-4), Name: d.name,
+                             Phone: "'" + d.phone, ConsentAt: SF.agreedAt(p.at), Status: 'on', RemovedAt: '' });
+      hit = SF.clientByPhone(d.phone);
+    }
+  }
+  if (p.specials === true && SF.specialsText()) SF.addToSpecials(String(hit.Name), String(hit.Phone));
+
+  var no = '', saleOp = String(p.saleOp || '');
+  if (saleOp) SF.rows('ops').forEach(function (r) {
+    if (String(r.OpId) === saleOp && String(r.Action) === 'sell') no = SF.json(r.Result, {}).orderNo || no;
+  });
+  var o = no ? SF.findOrder(no) : null;
+  if (o) SF.setCell('orders', o.row, 'Client', String(hit.Id));
+  // Not linked: the shop refused the sale itself. The client agreed all the same, so they are kept.
+  return { ok: true, id: String(hit.Id), linked: !!o };
+});
+
+SF.action('clients', 'settings', 'read', function () {
+  var size = {}, at = {}, bought = {}, orders = {};
+  SF.products({ all: true }).forEach(function (x) { size[x.id] = x.variant && x.variant !== 'each' ? x.variant : ''; });
+  SF.markets().forEach(function (m) { at[m.id] = m.id === SF.HOME ? 'Between markets' : m.name; });
+  SF.orders().forEach(function (o) { orders[o.row] = o; });
+  SF.rows('orders').forEach(function (r) {
+    var id = String(r.Client || ''), o = orders[r._row];
+    if (!id || (o.status !== 'paid' && o.status !== 'collected')) return;     // a cancelled sale was not bought
+    (bought[id] = bought[id] || []).push(o);
+  });
+  return {
+    people: SF.clientRows().map(function (r) {
+      var mine = (bought[String(r.Id)] || []).sort(function (a, b) { return b.when - a.when; });
+      var sum = {}, items = [];
+      var lines = function (o) {
+        return o.lines.map(function (l) {
+          return { key: String(l.id), name: String(l.name) + (size[l.id] ? ' ' + size[l.id] : ''),
+                   qty: SF.num(l.units || l.qty), unit: l.unit || 'each' };
+        });
+      };
+      mine.forEach(function (o) {
+        lines(o).forEach(function (l) {
+          if (!sum[l.key]) items.push(sum[l.key] = { name: l.name, qty: 0, unit: l.unit });
+          sum[l.key].qty = Math.round((sum[l.key].qty + l.qty) * 1000) / 1000;
+        });
+      });
+      return {
+        id: String(r.Id), name: String(r.Name), phone: String(r.Phone),
+        since: r.ConsentAt instanceof Date ? SF.dayOf(r.ConsentAt.getTime()) : '',
+        specials: !!SF.specialsRow(r.Phone),
+        visits: mine.length, last: mine.length ? SF.dayOf(mine[0].when) : '',
+        spent: Math.round(mine.reduce(function (t, o) { return t + o.total; }, 0) * 100) / 100,
+        items: items.sort(function (a, b) { return b.qty - a.qty; }),
+        sales: mine.slice(0, 30).map(function (o) {
+          return { day: SF.dayOf(o.when), at: at[o.marketId] || '', total: o.total,
+                   lines: lines(o).map(function (l) { return { name: l.name, qty: l.qty, unit: l.unit }; }) };
+        })
+      };
+    })
+  };
+});
+
+/** Correct a name or number, and say whether they asked for specials. The specials list follows. */
+SF.action('editClient', 'settings', 'write', function (p) {
+  var r = SF.clientRow(p.id), d = SF.clientDetails(p);
+  if (!r) return { ok: false, message: 'That client is no longer on the list.' };
+  if (!d.ok) return d;
+  var twin = SF.clientByPhone(d.phone);
+  if (twin && twin._row !== r._row) return { ok: false, message: 'That number is already saved for another client.' };
+
+  var was = SF.specialsRow(r.Phone), there = SF.specialsRow(d.phone);
+  SF.setCell('clients', r._row, 'Name', d.name);
+  SF.setCell('clients', r._row, 'Phone', "'" + d.phone);
+  if (p.specials === undefined || !SF.specialsText()) p.specials = !!was;       // not asked: leave it as it is
+  if (was && (!p.specials || (there && there._row !== was._row))) { SF.wipePerson('specials', was._row); was = null; }
+  if (p.specials && was) {
+    // The day they asked stays: only their details were corrected.
+    SF.setCell('specials', was._row, 'Name', d.name);
+    SF.setCell('specials', was._row, 'Phone', "'" + d.phone);
+  } else if (p.specials && !there) SF.addToSpecials(d.name, d.phone);
+  return { ok: true };
+});
+
+/**
+ * They asked to be removed: name and number wiped here and on the specials list, and their sales no
+ * longer point at anyone. The sales themselves stay, so the takings still add up.
+ */
+SF.action('removeClient', 'settings', 'write', function (p) {
+  var r = SF.clientRow(p.id);
+  if (!r) return { ok: false, message: 'Not found.' };
+  var s = SF.specialsRow(r.Phone);
+  if (s) SF.wipePerson('specials', s._row);
+  SF.rows('orders').forEach(function (o) {
+    if (String(o.Client || '') === String(r.Id)) SF.setCell('orders', o._row, 'Client', '');
+  });
+  SF.wipePerson('clients', r._row);
   return { ok: true };
 });
 
@@ -1979,7 +2148,8 @@ SF.action('boot', 'report', 'read', function (p, ctx) {
                                    settings: x.settings }; }),
     settings: SF.json(SF.get('pluginSettings', '{}'), {}),
     collect: SF.collectOn(),
-    bottles: SF.bottles()
+    bottles: SF.bottles(),
+    clients: { on: SF.clientsOn(), specials: !!SF.specialsText() }
   };
 });
 
@@ -2480,11 +2650,12 @@ SF.backup = function (ctx) {
   var dest = SpreadsheetApp.create(name);
   var blank = dest.getSheets()[0], copied = 0, failed = [];
   var orderHead = SF.SHEETS.orders;
-  var cCol = orderHead.indexOf('Customer'), pCol = orderHead.indexOf('Phone'), chCol = orderHead.indexOf('Channel');
+  var cCol = orderHead.indexOf('Customer'), pCol = orderHead.indexOf('Phone'), chCol = orderHead.indexOf('Channel'),
+      idCol = orderHead.indexOf('Client');
 
   src.getSheets().forEach(function (s) {
     var tabName = s.getName();
-    if (tabName === 'Specials') return;       // names and numbers only: never copied
+    if (tabName === 'Specials' || tabName === 'Clients') return;       // names and numbers: never copied
     // One tab that will not copy must not cost the other tabs: skip it and say so.
     try {
       var tab = dest.insertSheet(tabName);
@@ -2493,6 +2664,7 @@ SF.backup = function (ctx) {
       if (tabName === 'Orders') {
         for (var r = 1; r < values.length; r++) {
           if (pCol < values[r].length) values[r][pCol] = '';
+          if (idCol < values[r].length) values[r][idCol] = '';     // who bought it is not copied either
           if (cCol < values[r].length && String(values[r][chCol]) !== 'till') values[r][cCol] = '(not kept)';
         }
       }

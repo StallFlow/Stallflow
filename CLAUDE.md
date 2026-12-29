@@ -267,6 +267,16 @@ go through `SF.once` so a retried request never runs twice.
   `specialsText` setting is `no`. The list survives `purgeCustomers`; **Take off** blanks the name and
   number. Never in a backup, the audit trail, a phone's cache or a connector. The stall sends each
   message itself through WhatsApp.
+- **Clients** (`clients` tab, Orders `Client`, Domain.gs section 3d, schema 17; `web/core/clients.js`, global
+  `SFClients`; setting `clientsOn`, off unless a stall switches it on). After a till sale, **Save client** keeps
+  a name and number with the day they agreed. An order holds only the client's id, never the name, and
+  `SF.orders()` leaves the id out, so tills, exports and connectors never carry it. `saveClient` needs `sell` and
+  names the sale by its `opId` (like `undoSale`); reading, changing and removing need `settings` (owner and
+  manager). One phone number is one client. **Agreeing to be saved is not agreeing to specials**: that is a
+  tick of its own and lives only on the specials list, matched by number (`SF.specialsRow`). `purgeCustomers` leaves
+  clients alone; **Remove** wipes the name and number here and on the specials list and unlinks the sales. Never
+  in a backup, the audit trail, a refusal message, `localStorage` (except a save still waiting in the outbox)
+  or a connector. Never fill the list from old orders: those people agreed only to one order.
 - **Back labels** (QR labels › Back; `SFL.backCanvas`, `labelinfo` tab, schema 14): ingredients,
   allergens, storage and months are kept per product *name* (all sizes); `labelMaker` and `labelOrigin`
   are the same for every product. Batch and made-on date are typed when printing and not kept. Never fill

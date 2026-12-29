@@ -1054,8 +1054,9 @@ window.SF = (function () {
     var extra = registry.screens.filter(function (sc) {
       return pluginOn(sc.plugin) && can(sc.cap);
     });
-    var core = ['baking', 'guide', 'stocktake', 'labels', 'specials', 'people', 'settings', 'health', 'report'].filter(function (id) {
+    var core = ['baking', 'guide', 'stocktake', 'labels', 'clients', 'specials', 'people', 'settings', 'health', 'report'].filter(function (id) {
       return screens[id] && can(screens[id].cap) &&
+             !(id === 'clients' && !(S.boot && S.boot.clients && S.boot.clients.on)) &&
              !(id === 'baking' && pluginOn('kitchen'));       // the kitchen board does that job there
     }).map(function (id) { return screens[id]; });
 
