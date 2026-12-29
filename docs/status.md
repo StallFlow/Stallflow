@@ -53,8 +53,8 @@ the same server and sheet. Leave it alone; give people the new links.
   Set it under More › Settings. On for Duxie's (R5).
 - The how-to videos for the till, the cash-up and Numbers were made before these changes.
 
-- The order page shows gift boxes first, has its own link preview, and shows product photos once
-  there are any in `stalls/<slug>/photos/`.
+- The order page shows gift boxes first, has its own link preview, and shows the product photos
+  in `stalls/<slug>/photos/`. Duxie's has 15 so far (12 jams and marmalades, 3 biscuits).
 - **More › Specials list**: customers who ticked the optional specials box when ordering.
 - **More › QR labels › Back**: a back label with ingredients, allergens, batch and best before. The
   maker still has to supply the words.
