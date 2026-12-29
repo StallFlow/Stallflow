@@ -3197,7 +3197,7 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   await test('Empty bottles: the order page tells customers, a pre-order gets it when paying, and other stalls see nothing', async () => {
     const env = await phone({ hash: '#till', seed: (SF) => { bottlesOn(SF); addFuture(SF, 'M02', 'Spring Fair', 2); SF.set('activeMarket', 'M02'); } });
     const cust = await customer(env, '?m=M02');
-    assert.ok(/Bring back your empty bottle and get R5 off/.test(await cust.textContent('.empties')));
+    assert.ok(/Bring back your empty bottle and get R5 off when you buy a jam\./.test(await cust.textContent('.empties')));
     await cust.setViewportSize({ width: 320, height: 640 }); assert.ok(await noWide(cust) <= 0); await shot(cust, 'empties-order');
     await reserveOne(cust, 'Anna Bester');
     const page = env.page;

@@ -22,6 +22,7 @@ Newest at the top. One line per job:
 
 `date · agent · job in a few words · minutes · result (merged first time, needed fixes, or open) · Went wrong: … · Worked: … · Tip: …`
 
+2026-12-29 · builder · bottle offer line says it needs a jam · about 10 · open · Went wrong: nothing; the order page file is shared by every stall, so one stall's words cannot go straight in · Worked: showing the words only where the stall's own list has jams · Tip: check who else a shared page serves before changing its wording
 2026-12-28 · builder · money off for empty bottles brought back · about 30 · open · Went wrong: no browser on this machine, so the browser tests only ran in a simulated page without layout · Worked: comparing the same simulated run on main and on the branch · Tip: take a discount off the order's Total once on the server, and every total follows
 2026-12-25 · builder · order page: the Choose jars button was squeezed to the width of a plus button · about 10 · open · Went wrong: a worded button sat inside the plus and minus box and took its fixed width; tests that do not draw the page cannot see that · Worked: looking at the live page after a merge
 2026-12-25 · builder · readable lettering on light stall colours, checks on pull requests, status page tidy-up · about 30 · open · Went wrong: the order page's tagline shared a class name with the small grey badges, so it was drawn as one · Worked: opening the live page and looking before reading code · Tip: a stall can change its own colour, so never assume white lettering fits
